@@ -208,7 +208,7 @@ PPC_FUNC(sub_826C21C8) {                                   // luaD_precall(L, fu
                 }
             }
         }
-        // God mode, for testing: the developers' own flag. Damage._god_mode on the player's unit makes it ignore damage, and Player:die with it set moves the
+        // God mode, for testing (never in versus, where every player would become unhittable): the developers' own flag. Damage._god_mode on the player's unit makes it ignore damage, and Player:die with it set moves the
         // player back to the last solid ground (falls, water) instead of dying. Lives are held at 5 or more, so the game never ends. BCR1_GODMODE, or the
         // "god" setting (settings.cpp). Applied about once a second, so a new player or level is covered within a second.
         if (settings_god_mode()) {
@@ -218,6 +218,11 @@ PPC_FUNC(sub_826C21C8) {                                   // luaD_precall(L, fu
                 static const char* const kGodLua =
                     "local pm = managers and managers.player "
                     "if not pm then return nil end "
+                    // versus (death_match): leave everyone mortal, or no one can hit anyone; also take back a flag set before the match started
+                    "if managers.game and managers.game._mode == 'death_match' then "
+                      "for _, e in pairs(pm._players or {}) do local u = type(e) == 'table' and e.unit local d = u and u.damage and u:damage() if d and d._god_mode then d._god_mode = false end end "
+                      "return nil "
+                    "end "
                     "if type(pm._player_lives) == 'number' and pm._player_lives < 5 then pm._player_lives = 5 end "
                     "local n = 0 "
                     "for _, e in pairs(pm._players or {}) do "
@@ -231,7 +236,13 @@ PPC_FUNC(sub_826C21C8) {                                   // luaD_precall(L, fu
                 if (!r.empty()) fprintf(stderr, "[god] %s at frame %llu\n", r.c_str(), (unsigned long long)f);
             }
         }
-        static const char* const kRun = getenv("BCR1_LUARUN");
+        static const std::string kRunText = [] {                            // BCR1_LUARUN=<lua>, or BCR1_LUARUNFILE=<file holding the lua>
+            if (const char* e = getenv("BCR1_LUARUN")) return std::string(e);
+            std::string t;
+            if (const char* p = getenv("BCR1_LUARUNFILE")) if (FILE* fl = fopen(p, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, fl)) > 0) t.append(b, n); fclose(fl); }
+            return t;
+        }();
+        static const char* const kRun = kRunText.empty() ? nullptr : kRunText.c_str();
         if (kRun) {   // about once a second, while this thread is already inside Lua
             static const uint64_t kEvery = getenv("BCR1_LUAEVERY") ? _atoi64(getenv("BCR1_LUAEVERY")) : 60;
             static std::atomic<uint64_t> nextFrame{ 300 };
