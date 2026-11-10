@@ -219,15 +219,22 @@ PPC_FUNC(sub_826C21C8) {                                   // luaD_precall(L, fu
                     "local pm = managers and managers.player "
                     "if not pm then return nil end "
                     // versus (death_match): leave everyone mortal, or no one can hit anyone; also take back a flag set before the match started
+                    // A player's unit is destroyed when they die (versus, co-op) while _players still holds it, and calling into a destroyed unit
+                    // crashes the engine (a null object at 824CE868), so every unit is checked with the game's own alive() first.
+                    "local function unit_of(e) local u = type(e) == 'table' and e.unit if u and alive(u) then return u end return nil end "
                     "if managers.game and managers.game._mode == 'death_match' then "
-                      "for _, e in pairs(pm._players or {}) do local u = type(e) == 'table' and e.unit local d = u and u.damage and u:damage() if d and d._god_mode then d._god_mode = false end end "
+                      "if not rawget(pm, 'bcr_dm_cleared') then "
+                        "for _, e in pairs(pm._players or {}) do local u = unit_of(e) local d = u and u:damage() if d and d._god_mode then d._god_mode = false end end "
+                        "rawset(pm, 'bcr_dm_cleared', true) "
+                      "end "
                       "return nil "
                     "end "
+                    "rawset(pm, 'bcr_dm_cleared', nil) "
                     "if type(pm._player_lives) == 'number' and pm._player_lives < 5 then pm._player_lives = 5 end "
                     "local n = 0 "
                     "for _, e in pairs(pm._players or {}) do "
-                      "local u = type(e) == 'table' and e.unit "
-                      "local d = u and u.damage and u:damage() "
+                      "local u = unit_of(e) "
+                      "local d = u and u:damage() "
                       "if d and not d._god_mode then d._god_mode = true n = n + 1 end "
                     "end "
                     "if n > 0 then return 'god mode on for ' .. n .. ' player(s)' end return nil";
