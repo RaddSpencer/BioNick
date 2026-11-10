@@ -1,0 +1,24 @@
+[main]
+file_path = "private/default.xex"
+out_directory_path = "ppc"
+switch_table_file_path = "switch_tables.toml"
+
+savegprlr_14_address = 0x829C1160
+restgprlr_14_address = 0x829C11B0
+savefpr_14_address   = 0x829C2110
+restfpr_14_address   = 0x829C215C
+savevmx_14_address   = 0x829C80D0
+restvmx_14_address   = 0x829C8368
+savevmx_64_address   = 0x829C8164
+restvmx_64_address   = 0x829C83FC
+
+# Skip the zero-word padding between functions
+invalid_instructions = [
+    { data = 0x00000000, size = 4 },
+]
+
+# Whole-function overrides. XenonRecomp's analyzer ends a function at its first conditional return when the code after it is only
+# reached by falling through: memset lost its last two byte stores, as in BCR2 and Asura. Found by tools/trunc.py.
+functions = [
+    { address = 0x829C1450, size = 0xA0 },   # memset
+]
