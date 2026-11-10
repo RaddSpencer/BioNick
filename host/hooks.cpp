@@ -208,6 +208,29 @@ PPC_FUNC(sub_826C21C8) {                                   // luaD_precall(L, fu
                 }
             }
         }
+        // God mode, for testing: the developers' own flag. Damage._god_mode on the player's unit makes it ignore damage, and Player:die with it set moves the
+        // player back to the last solid ground (falls, water) instead of dying. Lives are held at 5 or more, so the game never ends. BCR1_GODMODE, or the
+        // "god" setting (settings.cpp). Applied about once a second, so a new player or level is covered within a second.
+        if (settings_god_mode()) {
+            static std::atomic<uint64_t> nextGod{ 120 };
+            uint64_t due = nextGod.load();
+            if (f >= due && nextGod.compare_exchange_strong(due, f + 60)) {
+                static const char* const kGodLua =
+                    "local pm = managers and managers.player "
+                    "if not pm then return nil end "
+                    "if type(pm._player_lives) == 'number' and pm._player_lives < 5 then pm._player_lives = 5 end "
+                    "local n = 0 "
+                    "for _, e in pairs(pm._players or {}) do "
+                      "local u = type(e) == 'table' and e.unit "
+                      "local d = u and u.damage and u:damage() "
+                      "if d and not d._god_mode then d._god_mode = true n = n + 1 end "
+                    "end "
+                    "if n > 0 then return 'god mode on for ' .. n .. ' player(s)' end return nil";
+                std::string r;
+                lua_run_here(ctx, base, kGodLua, nullptr, &r);
+                if (!r.empty()) fprintf(stderr, "[god] %s at frame %llu\n", r.c_str(), (unsigned long long)f);
+            }
+        }
         static const char* const kRun = getenv("BCR1_LUARUN");
         if (kRun) {   // about once a second, while this thread is already inside Lua
             static const uint64_t kEvery = getenv("BCR1_LUAEVERY") ? _atoi64(getenv("BCR1_LUAEVERY")) : 60;

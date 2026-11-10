@@ -1254,23 +1254,51 @@ void settings_apply_from_lua(const std::string& changes) {
     if (save) save_ini();
 }
 
-// ---- driver for the menu's Lua, called from luaD_precall (hooks.cpp) ----
-// Until the menus are installed this asks to run every 2 frames, then every 4. BCR1_NOPCMENU turns the menu off.
-// The BCR2 menu Lua doesn't fit this game's menus, so until the BCR1 menu is written it is off unless BCR1_PCMENU is set.
+// ---- BCR1's PC Settings: the options are in the game's own Settings page (bundle_overlay.cpp adds them to mainmenu.xmb with op_ids "bcr_<key>").
+// The game keeps option values as strings in managers.game._menu_settings. This seeds them from bcr1.ini once the game manager exists, then polls
+// them every 4 frames and hands back what changed as "key=value;key=value" for settings_apply_from_lua. Runs on the game's Lua thread (hooks.cpp).
+// BCR1_NOPCMENU turns it off (and leaves mainmenu.xmb as it is).
+static const char* const kBcr1Keys[] = { "display", "scale", "outres", "vsync", "filter", "aa", "gamma", "fps", "god" };
 static std::atomic<bool> g_pcInstalled{false};
-static std::atomic<int> g_pcState{0};     // 0 = last chunk was the install, 1 = the poll
+static std::atomic<int> g_pcState{0};     // 0 = last chunk was the seed, 1 = the poll
+static std::string bcr1_values_lua() {   // { display = 'window', ... } from the current settings
+    std::lock_guard<std::mutex> lk(lock_());
+    std::string t = "{";
+    for (const char* k : kBcr1Keys) t += std::string(" ") + k + " = '" + values_()[k] + "',";
+    return t + " }";
+}
 std::string settings_lua_chunk(uint64_t frame, unsigned& every) {
-    static const bool kOn = getenv("BCR1_PCMENU") != nullptr && getenv("BCR1_NOPCMENU") == nullptr;
+    static const bool kOn = getenv("BCR1_NOPCMENU") == nullptr;
     if (!kOn) { every = 600; return std::string(); }
-    if (!g_pcInstalled.load()) { every = 2; g_pcState = 0; return settings_install_lua(); }
+    if (!g_pcInstalled.load()) {
+        every = 30; g_pcState = 0;
+        return "local g = managers and managers.game local ms = g and rawget(g, '_menu_settings') "
+               "if type(ms) ~= 'table' then return 'waiting' end "
+               "local v = " + bcr1_values_lua() + " "
+               "for k, x in pairs(v) do ms['bcr_' .. k] = x end "
+               "Global.bcr_last = v return 'installed'";
+    }
     every = 4; g_pcState = 1;
-    return settings_poll_lua();
+    return "local g = managers and managers.game local ms = g and rawget(g, '_menu_settings') local last = Global and Global.bcr_last "
+           "if type(ms) ~= 'table' or type(last) ~= 'table' then return 'reinstall' end "
+           "local out = {} "
+           "for k, x in pairs(last) do local now = ms['bcr_' .. k] "
+             "if now == nil then ms['bcr_' .. k] = x elseif now ~= x then last[k] = now out[#out + 1] = k .. '=' .. tostring(now) end end "
+           "if #out == 0 then return nil end return table.concat(out, ';')";
 }
 void settings_lua_result(const std::string& r) {
     if (g_pcState.load() == 0) {
         static std::string lastR;
-        if (r != lastR) { lastR = r; fprintf(stderr, "[settings] menu install at frame %llu: %s\n", (unsigned long long)gpu_frame_number(), r.empty() ? "(nothing returned)" : r.c_str()); }
-        if (r == "installed") { g_pcInstalled = true; settings_splash_menu_ready(); }
+        if (r != lastR) { lastR = r; fprintf(stderr, "[settings] PC options seed at frame %llu: %s\n", (unsigned long long)gpu_frame_number(), r.empty() ? "(nothing returned)" : r.c_str()); }
+        if (r == "installed") g_pcInstalled = true;
     } else if (r == "reinstall") g_pcInstalled = false;
-    else if (!r.empty()) settings_apply_from_lua(r);
+    else if (!r.empty()) { fprintf(stderr, "[settings] changed in the menu: %s\n", r.c_str()); settings_apply_from_lua(r); }
+}
+
+// God mode (hooks.cpp applies it): the "god" setting, or BCR1_GODMODE for tests.
+bool settings_god_mode() {
+    static const bool kEnv = getenv("BCR1_GODMODE") != nullptr;
+    if (kEnv) return true;
+    std::lock_guard<std::mutex> lk(lock_());
+    return values_()["god"] == "on";
 }

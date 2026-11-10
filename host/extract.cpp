@@ -459,16 +459,16 @@ ExtractResult extract_impl(const std::string& pkg, const std::string& outDir, co
     if (!wrote) { r.error = "cannot write " + basePath; return r; }
     r.baseSha256 = sha256_hex(image.data(), image.size());
     // The image the recompiled code was built from.
-    r.baseKnown = r.baseSha256 == "632d2918a86989af24cb302fdd0210ca8e0ee222d1bf90fa68f9511184efe0bc";
+    r.baseKnown = r.baseSha256 == "b0b461b86c3c454de0e5b61604941963b233d0b68e7b014d4406e44a58228c0c";
     r.ok = true;
     return r;
 }
 
 }  // namespace
 
-const char* const kPackageSha256 = "22fdb63f0fef1aa948d15db130868113f59c43bd9fc35515fe74d65613b44fbe";
-const char* const kPackageSha1 = "162c25adea84fdc8534808ee0e2560bb0f7f2bcd";
-const char* const kPackageMd5 = "24a9cfc28ff5546e202aa07e40fd3923";
+const char* const kPackageSha256 = "b779992165616609860c8e555055389ae3389aa8aa3af7084ed29364c8c9fabb";
+const char* const kPackageSha1 = "cee12468a01604ed6b7a38dc8940270e26d0a91c";
+const char* const kPackageMd5 = "bd927e68c8ca611c4c922d132d2c1074";
 
 ExtractResult extract_package(const std::string& package, const std::string& outDir, const ExtractProgress& progress) {
     return extract_impl(package, outDir, progress);

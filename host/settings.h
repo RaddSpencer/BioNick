@@ -24,3 +24,5 @@ bool settings_capture_active();
 // The Lua the host runs in the game's state this frame (empty for none) and how many frames until the next chance; then what that chunk returned.
 std::string settings_lua_chunk(uint64_t frame, unsigned& every);
 void settings_lua_result(const std::string& r);
+// God mode for the player: the "god" setting or BCR1_GODMODE.
+bool settings_god_mode();

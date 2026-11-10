@@ -20,7 +20,7 @@ struct ExtractResult {
 using ExtractProgress = std::function<bool(unsigned long long, unsigned long long, const std::string&)>;
 ExtractResult extract_package(const std::string& package, const std::string& outDir, const ExtractProgress& progress);
 
-// The package this build needs: the XBLA "World" release of Bionic Commando Rearmed.
+// The package this build needs: the XBLA release of Bionic Commando Rearmed (title 584108F1).
 extern const char* const kPackageSha256;   // lowercase hex
 extern const char* const kPackageSha1;
 extern const char* const kPackageMd5;

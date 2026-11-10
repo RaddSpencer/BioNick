@@ -60,7 +60,7 @@ bool browse(std::string& path) {
     OPENFILENAMEA o{}; o.lStructSize = sizeof(o);
     o.lpstrFilter = "All files (*.*)\0*.*\0";
     o.lpstrFile = file; o.nMaxFile = sizeof(file);
-    o.lpstrTitle = "Select your Bionic Commando Rearmed (XBLA, World) file";
+    o.lpstrTitle = "Select your Bionic Commando Rearmed (XBLA) file";
     o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_EXPLORER;
     if (!GetOpenFileNameA(&o)) return false;
     path = file; return true;
@@ -69,7 +69,7 @@ bool browse(std::string& path) {
 }  // namespace
 
 bool game_is_unpacked(const std::string& gameDir) {
-    return exists(gameDir + "\\basefile.bin") && exists(gameDir + "\\extracted_out\\assets\\all.bundle") && exists(gameDir + "\\.complete");
+    return exists(gameDir + "\\basefile.bin") && exists(gameDir + "\\extracted_out\\bundles\\quick.bundle") && exists(gameDir + "\\.complete");
 }
 
 std::string game_dir() { return bcr1_data_root() + "\\game"; }
@@ -84,10 +84,10 @@ bool first_run_setup(std::string& basefile, std::string& contentRoot) {
 
     char notice[2048];
     snprintf(notice, sizeof(notice),
-             "Bio Nick requires the XBLA \"World\" release of Bionic Commando Rearmed. You will need to dump this yourself. Please browse for your copy of the file "
-             "(most likely named \"52F33688A9A36ABD078C31F43611F166352655B958\" with no extension).\n\n"
+             "Bio Nick requires the XBLA release of Bionic Commando Rearmed. You will need to dump this yourself. Please browse for your copy of the file "
+             "(most likely named \"15E5ACDFE8CD19D92CC652A1943A10300BAC211A58\" with no extension).\n\n"
              "The file this version needs:\n"
-             "  Size: about 1.41 GB\n"
+             "  Size: about 224 MB\n"
              "  SHA-256: %s\n"
              "  SHA-1: %s\n"
              "  MD5: %s\n\n"
@@ -109,7 +109,7 @@ bool first_run_setup(std::string& basefile, std::string& contentRoot) {
             if (sha.empty())
                 snprintf(m, sizeof(m), "That file could not be read:\n%s", pkg.c_str());
             else
-                snprintf(m, sizeof(m), "That is not the file this version needs.\n\nSHA-256 of the file you chose:\n  %s\n\nSHA-256 needed:\n  %s\n\nIt must be the XBLA \"World\" release of Bionic Commando Rearmed. Choose another file?", sha.c_str(), kPackageSha256);
+                snprintf(m, sizeof(m), "That is not the file this version needs.\n\nSHA-256 of the file you chose:\n  %s\n\nSHA-256 needed:\n  %s\n\nIt must be the XBLA release of Bionic Commando Rearmed. Choose another file?", sha.c_str(), kPackageSha256);
             if (MessageBoxA(nullptr, m, kTitle, MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND) == IDRETRY) continue;
             return false;
         }

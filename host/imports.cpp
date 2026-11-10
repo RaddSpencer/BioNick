@@ -1,4 +1,5 @@
 #include "paths.h"
+#include "bundle_overlay.h"
 #include "upgradecycle.h"
 #include "settings.h"
 #include "ppc_config.h"
@@ -1366,8 +1367,13 @@ static void NtReadFile_(PPCContext& ctx, uint8_t* base) {
         uint64_t o = _byteswap_uint64(*(uint64_t*)(base + offP));
         if (o != 0xFFFFFFFFFFFFFFFFull) { off = (int64_t)o; LARGE_INTEGER li; li.QuadPart = (LONGLONG)o; SetFilePointerEx(h, li, nullptr, FILE_BEGIN); }
     }
+    LARGE_INTEGER zero{}, cur{}; SetFilePointerEx(h, zero, &cur, FILE_CURRENT);   // where this read starts, for the bundle overlay
     DWORD got = 0;
     BOOL ok = ReadFile(h, base + buf, len, &got, nullptr);
+    if (ok && !pn.empty()) {                                  // bundle_overlay.cpp: patched directory, replaced files past the real end
+        const uint32_t got2 = overlay_read(pn, (uint64_t)cur.QuadPart, base + buf, len, got);
+        if (got2 != got) { LARGE_INTEGER np; np.QuadPart = cur.QuadPart + got2; SetFilePointerEx(h, np, nullptr, FILE_BEGIN); got = got2; }
+    }
     uint32_t status = !ok ? STATUS_ACCESS_DENIED_ : (got == 0 && len > 0 ? STATUS_END_OF_FILE_ : STATUS_SUCCESS_);
     fprintf(stderr, "[file] read %s off=%lld len=%u -> got=%lu status=%08X\n", pn.c_str(), (long long)off, len, got, status);
     set_iosb(base, iosb, status, got);
@@ -1407,8 +1413,9 @@ static void NtQueryInformationFile_(PPCContext& ctx, uint8_t* base) {
     fprintf(stderr, "[file] query class %u on handle %08X\n", ctx.r7.u32, ctx.r3.u32);
     uint32_t iosb = ctx.r4.u32, info = ctx.r5.u32, cls = ctx.r7.u32;
     if (!h) { ctx.r3.u64 = STATUS_INVALID_HANDLE_; return; }
+    std::string qpath; { std::lock_guard<std::mutex> g(g_fileLock); auto it = g_paths.find(ctx.r3.u32); if (it != g_paths.end()) qpath = it->second; }
     if (cls == 5) {          // FileStandardInformation
-        LARGE_INTEGER sz{}; GetFileSizeEx(h, &sz);
+        LARGE_INTEGER sz{}; GetFileSizeEx(h, &sz); sz.QuadPart = (LONGLONG)overlay_size(qpath, (uint64_t)sz.QuadPart);
         BY_HANDLE_FILE_INFORMATION bi{}; GetFileInformationByHandle(h, &bi);
         wr64(base, info + 0x00, ((uint64_t)sz.QuadPart + 0xFFF) & ~0xFFFull);
         wr64(base, info + 0x08, (uint64_t)sz.QuadPart);
@@ -1423,7 +1430,7 @@ static void NtQueryInformationFile_(PPCContext& ctx, uint8_t* base) {
         set_iosb(base, iosb, STATUS_SUCCESS_, 8);
         ctx.r3.u64 = STATUS_SUCCESS_;
     } else if (cls == 34) {  // FileNetworkOpenInformation
-        LARGE_INTEGER sz{}; GetFileSizeEx(h, &sz);
+        LARGE_INTEGER sz{}; GetFileSizeEx(h, &sz); sz.QuadPart = (LONGLONG)overlay_size(qpath, (uint64_t)sz.QuadPart);
         BY_HANDLE_FILE_INFORMATION bi{}; GetFileInformationByHandle(h, &bi);
         auto ft = [](const FILETIME& f) { return (uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
         wr64(base, info + 0x00, ft(bi.ftCreationTime));

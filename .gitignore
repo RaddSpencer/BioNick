@@ -18,7 +18,7 @@ functions_round2.toml
 
 # saves and test data
 host/saves*/
-host/bcr2.ini
+host/bcr1.ini
 
 # logs and captured output
 *.log
@@ -61,3 +61,4 @@ bcr1_text_*.txt
 /logs/
 /thirdparty/
 host/saves/
+host/build_release/
