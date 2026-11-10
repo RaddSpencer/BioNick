@@ -1889,32 +1889,44 @@ static void VdGetCurrentDisplayInformation_(PPCContext& ctx, uint8_t* base) {
 }
 
 // ---- real controller: the first connected XInput pad acts as the game's user 0 ----
-static std::atomic<int> g_hostPad{-1};
-static bool host_pad_read(XINPUT_STATE& s) {
-    int pad = g_hostPad.load();
-    if (pad >= 0) {
-        if (XInputGetState((DWORD)pad, &s) == ERROR_SUCCESS) return true;
-        fprintf(stderr, "[input] controller %d disconnected\n", pad);
-        g_hostPad = -1;
-    }
-    static std::atomic<ULONGLONG> nextScan{0};                // scanning empty slots is slow, so only every 2s
-    ULONGLONG now = GetTickCount64();
-    if (now < nextScan.load()) return false;
+// ---- controllers: up to four XInput pads, one per game user ----
+// A pad keeps the user slot it got when it connected: the first connected pad is user 0, the next user 1, and so on, in XInput slot order. A pad that
+// disconnects frees its slot. Keyboard input, BCR1_AUTOINPUT and input recording/playback apply to user 0 only.
+static std::mutex g_padLock;
+static int g_userPad[4] = { -1, -1, -1, -1 };           // user -> XInput slot
+static void pad_scan() {                                  // caller holds g_padLock
+    static ULONGLONG nextScan = 0;                        // probing empty slots is slow, so at most every 2 s
+    const ULONGLONG now = GetTickCount64();
+    if (now < nextScan) return;
     nextScan = now + 2000;
     for (DWORD i = 0; i < XUSER_MAX_COUNT; i++) {
-        if (XInputGetState(i, &s) == ERROR_SUCCESS) {
-            g_hostPad = (int)i;
-            fprintf(stderr, "[input] controller %lu connected, used as user 0\n", i);
-            return true;
-        }
+        bool used = false; for (int u = 0; u < 4; u++) if (g_userPad[u] == (int)i) used = true;
+        if (used) continue;
+        XINPUT_STATE t;
+        if (XInputGetState(i, &t) != ERROR_SUCCESS) continue;
+        for (int u = 0; u < 4; u++) if (g_userPad[u] < 0) { g_userPad[u] = (int)i; fprintf(stderr, "[input] controller %lu connected, used as user %d\n", i, u); break; }
     }
+}
+static int pad_of_user(int user) {
+    std::lock_guard<std::mutex> g(g_padLock);
+    pad_scan();
+    return (user >= 0 && user < 4) ? g_userPad[user] : -1;
+}
+static bool host_pad_read(XINPUT_STATE& s, int user = 0) {
+    const int pad = pad_of_user(user);
+    if (pad < 0) return false;
+    if (XInputGetState((DWORD)pad, &s) == ERROR_SUCCESS) return true;
+    std::lock_guard<std::mutex> g(g_padLock);
+    if (g_userPad[user] == pad) { g_userPad[user] = -1; fprintf(stderr, "[input] controller %d (user %d) disconnected\n", pad, user); }
     return false;
 }
 // XamInputSetState(user, flags, {u16 leftMotor; u16 rightMotor}*): rumble
 static void XamInputSetState_(PPCContext& ctx, uint8_t* base) {
     uint32_t user = ctx.r3.u32, vib = ctx.r5.u32;
-    if (user != 0 && user != 0xFF) { ctx.r3.u64 = 0x48F; return; }
-    int pad = g_hostPad.load();
+    if (user == 0xFF) user = 0;
+    if (user > 3) { ctx.r3.u64 = 0x48F; return; }
+    int pad = pad_of_user((int)user);
+    if (user > 0 && pad < 0) { ctx.r3.u64 = 0x48F; return; }
     if (pad >= 0 && vib) {
         XINPUT_VIBRATION v;
         v.wLeftMotorSpeed = _byteswap_ushort(*(uint16_t*)(base + vib));
@@ -1985,8 +1997,23 @@ static void XamInputGetState_(PPCContext& ctx, uint8_t* base) {
     uint32_t nc = ++calls;
     if (nc <= 8 || (nc % 3000) == 0)
         fprintf(stderr, "[input] GetState call #%u user=%u lr=%08X t=%lu\n", nc, user, (uint32_t)ctx.lr, GetTickCount());
-    if (user != 0 && user != 0xFF) { ctx.r3.u64 = 0x48F; return; }   // ERROR_DEVICE_NOT_CONNECTED
+    if (user == 0xFF) user = 0;
+    if (user > 3) { ctx.r3.u64 = 0x48F; return; }                    // ERROR_DEVICE_NOT_CONNECTED
     if (st) memset(base + st, 0, 16);
+    if (user > 0) {                                                 // players 2-4: their own pad, nothing else
+        XINPUT_STATE xs;
+        if (!st || !host_pad_read(xs, (int)user)) { ctx.r3.u64 = 0x48F; return; }
+        const XINPUT_GAMEPAD& g = xs.Gamepad;
+        wr32(base, st, xs.dwPacketNumber);
+        *(uint16_t*)(base + st + 4) = _byteswap_ushort(g.wButtons);
+        base[st + 6] = g.bLeftTrigger; base[st + 7] = g.bRightTrigger;
+        *(uint16_t*)(base + st + 8)  = _byteswap_ushort((uint16_t)g.sThumbLX);
+        *(uint16_t*)(base + st + 10) = _byteswap_ushort((uint16_t)g.sThumbLY);
+        *(uint16_t*)(base + st + 12) = _byteswap_ushort((uint16_t)g.sThumbRX);
+        *(uint16_t*)(base + st + 14) = _byteswap_ushort((uint16_t)g.sThumbRY);
+        ctx.r3.u64 = 0;
+        return;
+    }
     // experiment: BCR1_AUTOINPUT plays a pattern on user 0, one character per 500ms, from 15s after the first poll.
     // "<once>|<loop>": S Start, B Back, A/X/Y buttons, b = B button, U/D/L/R d-pad, u/d/l/r left stick, T right trigger, . nothing.
     // Any value without a '|' (such as "1") uses the original Start, A loop.
@@ -2063,7 +2090,8 @@ static void XamInputGetState_(PPCContext& ctx, uint8_t* base) {
 // XamInputGetCapabilities(user, flags, XINPUT_CAPABILITIES* out): 20 bytes
 static void XamInputGetCapabilities_(PPCContext& ctx, uint8_t* base) {
     uint32_t user = ctx.r3.u32, caps = ctx.r5.u32;
-    if (user != 0 && user != 0xFF) { ctx.r3.u64 = 0x48F; return; }
+    if (user == 0xFF) user = 0;
+    if (user > 3 || (user > 0 && pad_of_user((int)user) < 0)) { ctx.r3.u64 = 0x48F; return; }   // user 0 is always there (keyboard)
     if (caps) { memset(base + caps, 0, 20); base[caps] = 1; base[caps + 1] = 1; }  // type = gamepad, subtype = gamepad
     ctx.r3.u64 = 0;
 }
