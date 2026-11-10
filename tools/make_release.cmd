@@ -14,6 +14,8 @@ copy /y "%BIN%\bcr1.exe" "%OUT%\" >nul
 copy /y "%BIN%\avcodec-*.dll" "%OUT%\" >nul
 copy /y "%BIN%\avutil-*.dll" "%OUT%\" >nul
 copy /y "%BIN%\swresample-*.dll" "%OUT%\" >nul
+copy /y "%BIN%\SDL3.dll" "%OUT%\" >nul
+copy /y "%ROOT%\thirdparty\sdl\LICENSE.txt" "%OUT%\SDL3-LICENSE.txt" >nul
 copy /y "%ROOT%\thirdparty\ffmpeg\LICENSE.txt" "%OUT%\FFMPEG-LICENSE.txt" >nul
 copy /y "%ROOT%\README.md" "%OUT%\" >nul
 rem The shader manifest recorded by play sessions (--log): beside the development exe, or in host\

@@ -1,5 +1,6 @@
 #include "paths.h"
 #include "bundle_overlay.h"
+#include "pads_sdl.h"
 #include "upgradecycle.h"
 #include "settings.h"
 #include "ppc_config.h"
@@ -1893,8 +1894,15 @@ static void VdGetCurrentDisplayInformation_(PPCContext& ctx, uint8_t* base) {
 // A pad keeps the user slot it got when it connected: the first connected pad is user 0, the next user 1, and so on, in XInput slot order. A pad that
 // disconnects frees its slot. Keyboard input, BCR1_AUTOINPUT and input recording/playback apply to user 0 only.
 static std::mutex g_padLock;
-static int g_userPad[4] = { -1, -1, -1, -1 };           // user -> XInput slot
+// Pads that aren't XInput (pads_sdl.cpp: PlayStation, Switch, USB adapters) take the free slots after the XInput ones were looked at.
+static int g_userPad[4] = { -1, -1, -1, -1 };           // user -> XInput slot 0-3, or kSdlPad + SDL joystick id
+static constexpr int kSdlPad = 0x10000;
+static void pad_assign(int pad, const char* what) {      // caller holds g_padLock
+    for (int u = 0; u < 4; u++) if (g_userPad[u] == pad) return;
+    for (int u = 0; u < 4; u++) if (g_userPad[u] < 0) { g_userPad[u] = pad; fprintf(stderr, "[input] %s connected, used as user %d\n", what, u); return; }
+}
 static void pad_scan() {                                  // caller holds g_padLock
+    sdl_pads_start();
     static ULONGLONG nextScan = 0;                        // probing empty slots is slow, so at most every 2 s
     const ULONGLONG now = GetTickCount64();
     if (now < nextScan) return;
@@ -1904,8 +1912,10 @@ static void pad_scan() {                                  // caller holds g_padL
         if (used) continue;
         XINPUT_STATE t;
         if (XInputGetState(i, &t) != ERROR_SUCCESS) continue;
-        for (int u = 0; u < 4; u++) if (g_userPad[u] < 0) { g_userPad[u] = (int)i; fprintf(stderr, "[input] controller %lu connected, used as user %d\n", i, u); break; }
+        char nm[48]; snprintf(nm, sizeof nm, "XInput controller %lu", i); pad_assign((int)i, nm);
     }
+    uint32_t ids[8]; const int n = sdl_pads_list(ids, 8);
+    for (int k = 0; k < n; k++) { char nm[48]; snprintf(nm, sizeof nm, "SDL controller %u", ids[k]); pad_assign(kSdlPad + (int)ids[k], nm); }
 }
 static int pad_of_user(int user) {
     std::lock_guard<std::mutex> g(g_padLock);
@@ -1915,7 +1925,14 @@ static int pad_of_user(int user) {
 static bool host_pad_read(XINPUT_STATE& s, int user = 0) {
     const int pad = pad_of_user(user);
     if (pad < 0) return false;
-    if (XInputGetState((DWORD)pad, &s) == ERROR_SUCCESS) return true;
+    if (pad >= kSdlPad) {
+        PadState p;
+        if (sdl_pad_read((uint32_t)(pad - kSdlPad), p)) {
+            s.dwPacketNumber = p.packet; s.Gamepad.wButtons = p.buttons; s.Gamepad.bLeftTrigger = p.lt; s.Gamepad.bRightTrigger = p.rt;
+            s.Gamepad.sThumbLX = p.lx; s.Gamepad.sThumbLY = p.ly; s.Gamepad.sThumbRX = p.rx; s.Gamepad.sThumbRY = p.ry;
+            return true;
+        }
+    } else if (XInputGetState((DWORD)pad, &s) == ERROR_SUCCESS) return true;
     std::lock_guard<std::mutex> g(g_padLock);
     if (g_userPad[user] == pad) { g_userPad[user] = -1; fprintf(stderr, "[input] controller %d (user %d) disconnected\n", pad, user); }
     return false;
@@ -1931,7 +1948,8 @@ static void XamInputSetState_(PPCContext& ctx, uint8_t* base) {
         XINPUT_VIBRATION v;
         v.wLeftMotorSpeed = _byteswap_ushort(*(uint16_t*)(base + vib));
         v.wRightMotorSpeed = _byteswap_ushort(*(uint16_t*)(base + vib + 2));
-        XInputSetState((DWORD)pad, &v);
+        if (pad >= kSdlPad) sdl_pad_rumble((uint32_t)(pad - kSdlPad), v.wLeftMotorSpeed, v.wRightMotorSpeed);
+        else XInputSetState((DWORD)pad, &v);
     }
     ctx.r3.u64 = 0;
 }

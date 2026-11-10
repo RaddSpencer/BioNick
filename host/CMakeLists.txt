@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 20)
 # stubs below can override the weak thunk functions
 file(GLOB PPC_SRC CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../ppc/*.cpp")
 
-add_executable(bcr1 main.cpp extract.cpp firstrun.cpp imports.cpp kstring.cpp xma.cpp bundle_overlay.cpp hooks.cpp gpu.cpp shaderpack.cpp settings.cpp upgradecycle.cpp kbm.cpp audio.cpp generated/import_stubs.cpp ${PPC_SRC})
+add_executable(bcr1 main.cpp extract.cpp firstrun.cpp imports.cpp kstring.cpp xma.cpp bundle_overlay.cpp pads_sdl.cpp hooks.cpp gpu.cpp shaderpack.cpp settings.cpp upgradecycle.cpp kbm.cpp audio.cpp generated/import_stubs.cpp ${PPC_SRC})
 set_source_files_properties(gpu.cpp shaderpack.cpp PROPERTIES COMPILE_OPTIONS "/O2")   # the renderer decodes textures and copies vertices
 target_link_libraries(bcr1 PRIVATE d3d11 dxgi d3dcompiler user32 gdi32 ole32 windowscodecs comdlg32 shell32)
 target_link_options(bcr1 PRIVATE /MAP:bcr1.map)
@@ -38,3 +38,10 @@ target_include_directories(bcr1 PRIVATE ${FFMPEG_DIR}/include)
 target_link_directories(bcr1 PRIVATE ${FFMPEG_DIR}/lib)
 file(GLOB FFMPEG_DLLS ${FFMPEG_DIR}/bin/avcodec-*.dll ${FFMPEG_DIR}/bin/avutil-*.dll ${FFMPEG_DIR}/bin/swresample-*.dll)
 add_custom_command(TARGET bcr1 POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FFMPEG_DLLS} $<TARGET_FILE_DIR:bcr1>)
+
+# SDL3 (zlib licence): controllers that aren't XInput (pads_sdl.cpp). thirdparty\sdl holds the official VC development package's headers, import
+# library and DLL (SDL3-devel-3.4.20-VC.zip); the DLL goes next to the exe.
+set(SDL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/sdl)
+target_include_directories(bcr1 PRIVATE ${SDL_DIR}/include)
+target_link_directories(bcr1 PRIVATE ${SDL_DIR}/lib)
+add_custom_command(TARGET bcr1 POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SDL_DIR}/lib/SDL3.dll $<TARGET_FILE_DIR:bcr1>)

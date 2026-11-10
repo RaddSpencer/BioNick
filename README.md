@@ -13,7 +13,7 @@ Bio Nick is a native Windows port of *Bionic Commando Rearmed* (Xbox 360 XBLA). 
   | SHA-1 | `cee12468a01604ed6b7a38dc8940270e26d0a91c` |
   | MD5 | `bd927e68c8ca611c4c922d132d2c1074` |
 
-- An Xbox-style (XInput) controller is recommended. Keyboard input works as stand-in pad buttons (see *Keys*).
+- A controller is recommended. Up to four can be used: Xbox-style (XInput) pads, and through SDL3 most others (PlayStation, Switch, USB adapters for older pads). Each pad becomes the next player as it connects. Keyboard input works as stand-in pad buttons for player 1 (see *Keys*).
 
 ## First run
 
@@ -30,7 +30,7 @@ Run `bcr1.exe`. If the game has not been unpacked yet, you will be asked to brow
 | `screenshots\` | F12 screenshots (PNG) |
 | `_debug_logs\`, `_debug_capture\` | Only with `--log` |
 
-Keep `assets\`, `shader_manifest.txt` and the three FFmpeg DLLs (`avcodec-62.dll`, `avutil-60.dll`, `swresample-6.dll`) beside the exe.
+Keep `assets\`, `shader_manifest.txt`, `SDL3.dll` and the three FFmpeg DLLs (`avcodec-62.dll`, `avutil-60.dll`, `swresample-6.dll`) beside the exe.
 
 ## Keys
 
@@ -77,7 +77,6 @@ bcr1.exe [--log] <basefile.bin> <game content folder>
 ## Known issues and limits
 
 - Online play (Xbox Live) is not available. Local co-op and local multiplayer use the game's own split screen and have not been tested yet.
-- Only the first controller is read so far.
 
 ## Building
 
@@ -98,6 +97,8 @@ tools\make_release.cmd         (release folder and zip in release\)
 ## Third-party software
 
 FFmpeg (libavcodec, libavutil, libswresample), LGPL 2.1 or later, used as unmodified shared libraries for decoding the game's XMA audio. Its license is in `FFMPEG-LICENSE.txt`.
+
+SDL 3 (zlib license), for controllers that aren't Xbox-style. Its license is in `SDL3-LICENSE.txt`.
 
 ## AI Disclosure
 
