@@ -571,6 +571,14 @@ float4 texfix(float4 t, int n) {
   int4 w = min(tfsw[n], 5);
   return float4(v6[w.x], v6[w.y], v6[w.z], v6[w.w]);
 }
+// Xenos multiplies follow the Direct3D 9 rule: 0 times anything (inf and NaN too) is 0. IEEE makes 0 * inf a NaN, and one NaN blackens a whole
+// lighting result: Bionic Commando Rearmed's ambient composite computes specular as pow(2, power * log2(x)), with power and x both 0 where there
+// is no specular, and every lit surface came out black. BCR1_IEEEMUL keeps the plain IEEE multiply, for comparison.
+float4 xmul(float4 a, float4 b) { float4 r = a * b; return (a == 0.0) ? 0.0 : ((b == 0.0) ? 0.0 : r); }
+float xmul1(float a, float b) { return (a == 0.0 || b == 0.0) ? 0.0 : a * b; }
+float xdot4(float4 a, float4 b) { float4 m = xmul(a, b); return m.x + m.y + m.z + m.w; }
+float xdot3(float3 a, float3 b) { float4 m = xmul(float4(a, 0), float4(b, 0)); return m.x + m.y + m.z; }
+float xdot2(float2 a, float2 b) { float4 m = xmul(float4(a, 0, 0), float4(b, 0, 0)); return m.x + m.y; }
 float3 cubedir(float3 u) {
   float sc = (u.x - 1.5) * 2.0, tc = (u.y - 1.5) * 2.0;
   int f = (int)(u.z + 0.5);
@@ -650,12 +658,13 @@ struct Translator {
             c1Mask = vmask & smask;
             if (srel) c0Mask = 0xF & ~(vmask | smask);
         }
+        static const bool kIeee = getenv("BCR1_IEEEMUL") != nullptr;
         bool vSide = (vop >= 20 && vop <= 27) || vop == 29;
         if (vRes || vSide) {
             B += " float4 s1=" + src_vec(d, 1) + ", s2=" + src_vec(d, 2) + ", s3=" + src_vec(d, 3) + ", v=0;\n";
             switch (vop) {
               case 0: B += " v=s1+s2;\n"; break;
-              case 1: B += " v=s1*s2;\n"; break;
+              case 1: B += kIeee ? " v=s1*s2;\n" : " v=xmul(s1,s2);\n"; break;
               case 2: B += " v=max(s1,s2);\n"; break;
               case 3: B += " v=min(s1,s2);\n"; break;
               case 4: B += " v=(s1==s2)?1.0:0.0;\n"; break;
@@ -665,13 +674,13 @@ struct Translator {
               case 8: B += " v=frac(s1);\n"; break;
               case 9: B += " v=trunc(s1);\n"; break;
               case 10: B += " v=floor(s1);\n"; break;
-              case 11: B += " v=s1*s2+s3;\n"; break;
+              case 11: B += kIeee ? " v=s1*s2+s3;\n" : " v=xmul(s1,s2)+s3;\n"; break;
               case 12: B += " v=(s1==0.0)?s2:s3;\n"; break;
               case 13: B += " v=(s1>=0.0)?s2:s3;\n"; break;
               case 14: B += " v=(s1>0.0)?s2:s3;\n"; break;
-              case 15: B += " v=dot(s1,s2).xxxx;\n"; break;
-              case 16: B += " v=dot(s1.xyz,s2.xyz).xxxx;\n"; break;
-              case 17: B += " v=(dot(s1.xy,s2.xy)+s3.x).xxxx;\n"; break;
+              case 15: B += kIeee ? " v=dot(s1,s2).xxxx;\n" : " v=xdot4(s1,s2).xxxx;\n"; break;
+              case 16: B += kIeee ? " v=dot(s1.xyz,s2.xyz).xxxx;\n" : " v=xdot3(s1.xyz,s2.xyz).xxxx;\n"; break;
+              case 17: B += kIeee ? " v=(dot(s1.xy,s2.xy)+s3.x).xxxx;\n" : " v=(xdot2(s1.xy,s2.xy)+s3.x).xxxx;\n"; break;
               case 18:
                 B += " { float3 dd=float3(s1.z,s1.w,s1.x); float3 aa=abs(dd); float tc,sc,ma,fc;\n"
                      "   if(aa.z>=aa.x&&aa.z>=aa.y){tc=-dd.y;sc=dd.z<0?-dd.x:dd.x;ma=2*dd.z;fc=dd.z<0?5:4;}\n"
@@ -723,8 +732,8 @@ struct Translator {
             switch (sop) {
               case 0: case 44: case 45: B += " sr=a+b;\n"; break;
               case 1: B += " sr=a+ps;\n"; break;
-              case 2: case 42: case 43: B += " sr=a*b;\n"; break;
-              case 3: B += " sr=a*ps;\n"; break;
+              case 2: case 42: case 43: B += kIeee ? " sr=a*b;\n" : " sr=xmul1(a,b);\n"; break;
+              case 3: B += kIeee ? " sr=a*ps;\n" : " sr=xmul1(a,ps);\n"; break;
               case 4: B += S(" sr=(ps==-%s||isinf(ps)||isnan(ps)||isnan(b)||b<=0.0)?-%s:a*ps;\n", FM, FM); break;
               case 5: B += " sr=max(a,b);\n"; break;
               case 6: B += " sr=min(a,b);\n"; break;
@@ -1129,7 +1138,7 @@ static XShader* build_shader(const std::vector<uint32_t>& code, bool isVs, uint3
 // patched at run time to fit each mesh's vertex format, which the bundle doesn't say. So a manifest lists which shaders were used with which changed
 // words, recorded by playing (BCR1_SHADERRECORD). It holds no shader code, only those patches, and is applied to the player's own game files.
 const char* get_content_root();
-static const char* const kShaderBundle = "3b6c2da5af6f2e42.bundle";
+static const char* const kShaderBundle = "bundles\\quick.bundle";   // BCR1: shader libraries inside the one game bundle (BCR2 had assets\\3b6c2da5af6f2e42.bundle)
 static std::vector<uint8_t> g_packData;
 static std::vector<PackShader> g_pack;
 static bool g_packLoaded = false;
@@ -1148,8 +1157,8 @@ static bool pack_load() {
     g_packLoaded = true;
     const std::string root = get_content_root();
     if (root.empty()) return false;
-    const std::string path = root + "\\assets\\" + kShaderBundle;
-    if (!shaderpack_load(path, g_packData, g_pack)) { fprintf(stderr, "[shader] could not read %s\n", path.c_str()); g_pack.clear(); return false; }
+    const std::string path = root + "\\" + kShaderBundle;
+    if (!shaderpack_load_bndl(path, g_packData, g_pack)) { fprintf(stderr, "[shader] could not read %s\n", path.c_str()); g_pack.clear(); return false; }
     fprintf(stderr, "[shader] %zu shader containers in %s\n", g_pack.size(), kShaderBundle);
     return !g_pack.empty();
 }
@@ -1311,6 +1320,9 @@ struct Surface {
     ComPtr<ID3D11Texture2D> rawTex; ComPtr<ID3D11RenderTargetView> rawRtv; ComPtr<ID3D11ShaderResourceView> rawSrv;
     uint64_t guestHash = 0;
     bool swapped = false;
+    // The raw bytes are only current while the last resolve into the surface was a depth resolve. A colour resolve to the same address (BCR1 resolves
+    // its R32F depth-as-colour target where a depth resolve went before) updates tex only, and reading the stale raw view returned zeros.
+    bool rawCurrent = false;
 };
 static std::map<uint32_t, Surface*> g_surfaces;
 
@@ -2356,7 +2368,10 @@ static void issue_draw(uint32_t init, const uint32_t* inlineIdx, uint32_t dmaBas
         if (dim == 0) h = 1;
         uint32_t sw = (tf[3] >> 1) & 0xFFF;
         for (int i = 0; i < 4; i++) cb.tfsw[u.slot * 4 + i] = (sw >> (3 * i)) & 7;
-        for (int i = 0; i < 4; i++) cb.tfsg[u.slot * 4 + i] = (tf[0] >> (2 + i * 2)) & 3;
+        // Sign/bias/gamma modes only apply to fixed-point formats. BCR1 reads its depth-as-colour target (k_32_FLOAT) with sign 0x55, and
+        // converting floats as signed bytes wrecked every position its lighting rebuilt: lit geometry came out black.
+        const bool floatFmt = fmt == 22 || fmt == 23 || (fmt >= 30 && fmt <= 32) || (fmt >= 36 && fmt <= 38);
+        for (int i = 0; i < 4; i++) cb.tfsg[u.slot * 4 + i] = floatFmt ? 0 : (tf[0] >> (2 + i * 2)) & 3;
         cb.tfp[u.slot * 4 + 2] = (float)std::ldexp(1.0, sext((tf[3] >> 13) & 63, 6));
         cb.tfi[u.slot * 4] = 1.0f / w; cb.tfi[u.slot * 4 + 1] = 1.0f / h;
         ID3D11SamplerState* smp = get_sampler(tf, u);
@@ -2371,7 +2386,7 @@ static void issue_draw(uint32_t init, const uint32_t* inlineIdx, uint32_t dmaBas
             }
         }
         if (sf && u.dim != 3) {
-            bool wantsRaw = sf->rawSrv && fmt != 22 && fmt != 23;           // depth read as bytes, not as a depth format
+            bool wantsRaw = sf->rawSrv && sf->rawCurrent && fmt != 22 && fmt != 23;   // depth read as bytes, not as a depth format
             srvs[u.slot] = wantsRaw ? sf->rawSrv.Get() : sf->srv.Get();
             cb.tfp[u.slot * 4] = (float)w / sf->w; cb.tfp[u.slot * 4 + 1] = (float)h / sf->h;
             return;
@@ -2564,6 +2579,27 @@ static void issue_draw(uint32_t init, const uint32_t* inlineIdx, uint32_t dmaBas
         { PerfScope t(g_sCall); g_ctx->DrawIndexed(drawCount, 0, 0); }
     } else {
         PerfScope t(g_sCall); g_ctx->Draw(drawCount, 0);
+    }
+    if (gpu_tracing() && g_regs[R_COLOR_MASK] == 0 && (g_regs[R_DEPTHCONTROL] & 6) == 6) {   // dump frame: what a depth-only draw left in the depth buffer
+        Rt* d = get_depth_rt(g_regs[R_DEPTH_INFO] & 0xFFF, g_regs[R_SURFACE_INFO] & 0x3FFF);
+        D3D11_TEXTURE2D_DESC td; d->tex->GetDesc(&td);
+        td.BindFlags = 0; td.Usage = D3D11_USAGE_STAGING; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;
+        ComPtr<ID3D11Texture2D> st;
+        if (SUCCEEDED(g_dev->CreateTexture2D(&td, nullptr, &st))) {
+            g_ctx->CopyResource(st.Get(), d->tex.Get());
+            D3D11_MAPPED_SUBRESOURCE ms;
+            if (SUCCEEDED(g_ctx->Map(st.Get(), 0, D3D11_MAP_READ, 0, &ms))) {
+                double mn = 2, mx = -1, sum = 0; uint64_t n = 0, ones = 0;
+                for (uint32_t y = 0; y < 720u * g_resScale && y < td.Height; y += 4)
+                    for (uint32_t x = 0; x < 1280u * g_resScale && x < td.Width; x += 4) {
+                        uint32_t w = *(const uint32_t*)((const uint8_t*)ms.pData + y * ms.RowPitch + x * 4);
+                        double v = (w & 0xFFFFFF) / 16777215.0;
+                        mn = std::min(mn, v); mx = std::max(mx, v); sum += v; n++; if (v >= 1.0) ones++;
+                    }
+                g_ctx->Unmap(st.Get(), 0);
+                fprintf(stderr, "[depthstat] after depth-only draw: base=%X min=%.6f max=%.6f mean=%.6f at-1.0=%.1f%%\n", g_regs[R_DEPTH_INFO] & 0xFFF, mn, mx, n ? sum / n : 0.0, n ? 100.0 * ones / n : 0.0);
+            }
+        }
     }
     {   // BCR1_DRAWPRINT=<surface info hex>, with BCR1_PROBEQLIGHT: a fingerprint of each draw to that target, to compare a frame's draws against another frame's
         static const char* kPrint = getenv("BCR1_DRAWPRINT");
@@ -2863,6 +2899,8 @@ static void do_resolve() {
                 blit(src->srv.Get(), g_psBlitRaw.Get(), sf->rawRtv.Get(), sf->w * rs, sf->h * rs, dx0 * rs, dy0 * rs, std::min(dx1, (int)sf->w) * rs, std::min(dy1, (int)sf->h) * rs, srcX, srcY, false, 1, 1, src->stencilSrv.Get());
             sf->guestHash = guest_sample_hash(sf->base, sf->end - sf->base);
             sf->swapped = destSwap && !isDepth;
+            sf->rawCurrent = isDepth && sf->rawRtv;
+            if (gpu_tracing()) { void surface_stats_fwd(void*, const char*); surface_stats_fwd(sf, isDepth ? "after depth resolve" : "after resolve"); }
         }
     }
     if (colorClear && colorSrc) {
@@ -3063,6 +3101,29 @@ static void write_shot() {
 
 // BCR1_DUMPFRAME=n with BCR1_SHOTDIR: log frame n's draws and resolves, then write each resolved surface as a BMP.
 static const int64_t g_dumpFrame = getenv("BCR1_DUMPFRAME") ? _atoi64(getenv("BCR1_DUMPFRAME")) : -1;
+// During the dump frame: the first channel of a resolve's destination right after the resolve (min, max, mean, how many exact zeros), since a
+// later resolve to the same address can overwrite it before the end-of-frame dump. Float surfaces show their real values this way.
+static void surface_stats(Surface* s, const char* tag) {
+    if (!s || !s->tex) return;
+    D3D11_TEXTURE2D_DESC d; s->tex->GetDesc(&d);
+    d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> st; if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &st))) return;
+    g_ctx->CopyResource(st.Get(), s->tex.Get());
+    D3D11_MAPPED_SUBRESOURCE ms; if (FAILED(g_ctx->Map(st.Get(), 0, D3D11_MAP_READ, 0, &ms))) return;
+    double mn = 1e30, mx = -1e30, sum = 0; uint64_t n = 0, zeros = 0;
+    for (uint32_t y = 0; y < d.Height; y += 4) {
+        const uint8_t* row = (const uint8_t*)ms.pData + y * ms.RowPitch;
+        for (uint32_t x = 0; x < d.Width; x += 4) {
+            double v;
+            if (d.Format == DXGI_FORMAT_R32_FLOAT) { float f; memcpy(&f, row + x * 4, 4); v = f; }
+            else if (d.Format == DXGI_FORMAT_R8G8B8A8_UNORM) v = row[x * 4] / 255.0;
+            else { g_ctx->Unmap(st.Get(), 0); return; }
+            mn = std::min(mn, v); mx = std::max(mx, v); sum += v; n++; if (v == 0) zeros++;
+        }
+    }
+    g_ctx->Unmap(st.Get(), 0);
+    fprintf(stderr, "[surfstat] %s base=%08X fmt=%d %ux%u: min=%g max=%g mean=%g zeros=%.1f%%\n", tag, s->base, (int)d.Format, d.Width, d.Height, mn, mx, n ? sum / n : 0.0, n ? 100.0 * zeros / n : 0.0);
+}
 static void dump_surfaces() {
     const char* dir = getenv("BCR1_SHOTDIR");
     if (!dir) return;
@@ -3483,3 +3544,4 @@ void gpu_packet(uint8_t* base, uint32_t op, const uint32_t* b, uint32_t cnt) {
       default: break;
     }
 }
+void surface_stats_fwd(void* s, const char* tag) { surface_stats((Surface*)s, tag); }

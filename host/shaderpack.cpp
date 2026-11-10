@@ -140,7 +140,52 @@ bool shaderpack_load(const std::string& path, std::vector<uint8_t>& data, std::v
         at += c;
     }
     if (w != total) { fprintf(stderr, "[shader] unpacked %zu of %llu bytes\n", w, (unsigned long long)total); return false; }
-    // Containers: 102A1100 is a pixel shader, 102A1101 a vertex shader. Their headers are checked, since the bundle holds other data too.
+    shaderpack_scan(data, out);
+    return true;
+}
+
+// Bionic Commando Rearmed keeps everything in one Diesel "BNDL" version 2 file (quick.bundle): "BNDL", u32 version, u32 directory size, u32 0,
+// then a directory tree of tokens: 01 <u8> name\0 (enter folder), 02 <u64 offset> <u32 size> <u8 flags> name\0 (file, stored as is), 03 (leave), 00 (end).
+// Its shaders are in the files of */shaders/x360/ (deferred_shaders.diesel, filters.diesel, default_shaders.diesel), uncompressed.
+bool shaderpack_load_bndl(const std::string& path, std::vector<uint8_t>& data, std::vector<PackShader>& out) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+    uint8_t head[16];
+    if (fread(head, 1, 16, f) != 16 || memcmp(head, "BNDL", 4) != 0) { fclose(f); return false; }
+    uint32_t dirSize; memcpy(&dirSize, head + 8, 4);                  // little-endian, as the whole directory
+    if (dirSize == 0 || dirSize > (64u << 20)) { fclose(f); return false; }
+    std::vector<uint8_t> dir(dirSize);
+    if (fread(dir.data(), 1, dirSize, f) != dirSize) { fclose(f); return false; }
+    std::vector<std::string> stack;
+    size_t p = 0;
+    while (p < dir.size() && dir[p] != 0) {
+        const uint8_t t = dir[p];
+        if (t == 1) {
+            const char* nm = (const char*)&dir[p + 2]; stack.push_back(nm); p += 2 + strlen(nm) + 1;
+        } else if (t == 2) {
+            uint64_t off; uint32_t size; memcpy(&off, &dir[p + 1], 8); memcpy(&size, &dir[p + 9], 4);
+            const char* nm = (const char*)&dir[p + 14];
+            std::string full; for (auto& d : stack) full += d + "/"; full += nm;
+            p += 14 + strlen(nm) + 1;
+            if (full.find("shaders/x360/") != std::string::npos && full.size() > 7 && full.compare(full.size() - 7, 7, ".diesel") == 0) {
+                const size_t at = data.size();
+                data.resize(at + size);
+                _fseeki64(f, (long long)off, SEEK_SET);
+                if (fread(&data[at], 1, size, f) != size) data.resize(at);
+            }
+        } else if (t == 3) {
+            if (!stack.empty()) stack.pop_back();
+            p++;
+        } else { fprintf(stderr, "[shader] unknown token %02X in the bundle directory at %zu\n", t, p); break; }
+    }
+    fclose(f);
+    if (data.empty()) return false;
+    shaderpack_scan(data, out);
+    return true;
+}
+
+// Containers: 102A1100 is a pixel shader, 102A1101 a vertex shader. Their headers are checked, since the data holds other things too.
+void shaderpack_scan(const std::vector<uint8_t>& data, std::vector<PackShader>& out) {
     const size_t size = data.size();
     for (size_t i = 0; i + 36 < size; i++) {
         if (data[i] != 0x10 || data[i + 1] != 0x2A || data[i + 2] != 0x11 || data[i + 3] > 1) continue;
@@ -151,5 +196,4 @@ bool shaderpack_load(const std::string& path, std::vector<uint8_t>& data, std::v
         if (bytes == 0 || (bytes & 3) || bytes > phys || code + bytes > size) continue;
         out.push_back({ data[i + 3] == 1, (uint32_t)code, bytes / 4 });
     }
-    return true;
 }

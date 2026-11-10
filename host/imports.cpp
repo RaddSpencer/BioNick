@@ -1918,6 +1918,60 @@ static void XamInputSetState_(PPCContext& ctx, uint8_t* base) {
 }
 
 // XamInputGetState(user, flags, XINPUT_STATE* out): 16 bytes {u32 packet; u16 buttons; u8 lt, rt; s16 lx, ly, rx, ry}
+// ---- recorded input, for repeatable test runs (after the Asura host's ASURA_INPUTREC/ASURA_INPUTPLAY) ----
+// BCR1_INPUTREC=<file>: every change of what the game sees from the pad (after key mapping and the menu filters), one line each:
+//   "frame ms buttons lt rt lx ly rx ry"  (frame = presented frame number, ms = since the first poll; buttons in hex)
+// BCR1_INPUTPLAY=<file>: plays such a file instead of the pad, by frame number: the state of the last line whose frame has been reached.
+// Loading times vary between runs, so a long recording can drift; start from the same save.
+uint64_t gpu_frame_number();
+struct PadRec { uint64_t frame; uint32_t ms; uint16_t b; uint8_t lt, rt; int16_t lx, ly, rx, ry; };
+static ULONGLONG input_t0() { static const ULONGLONG t0 = GetTickCount64(); return t0; }
+static bool input_play(uint8_t* base, uint32_t st) {
+    static const char* path = getenv("BCR1_INPUTPLAY");
+    if (!path) return false;
+    static std::vector<PadRec> recs = [] {
+        std::vector<PadRec> v;
+        if (FILE* f = fopen(path, "r")) {
+            PadRec r{}; unsigned long long fr; unsigned ms, b, lt, rt; int lx, ly, rx, ry;
+            while (fscanf(f, "%llu %u %x %u %u %d %d %d %d", &fr, &ms, &b, &lt, &rt, &lx, &ly, &rx, &ry) == 9) {
+                r.frame = fr; r.ms = ms; r.b = (uint16_t)b; r.lt = (uint8_t)lt; r.rt = (uint8_t)rt;
+                r.lx = (int16_t)lx; r.ly = (int16_t)ly; r.rx = (int16_t)rx; r.ry = (int16_t)ry; v.push_back(r);
+            }
+            fclose(f);
+        }
+        fprintf(stderr, "[input] playing %zu recorded states from %s\n", v.size(), path);
+        return v;
+    }();
+    static std::mutex m;
+    std::lock_guard<std::mutex> g(m);
+    static size_t i = 0;
+    const uint64_t now = gpu_frame_number();
+    while (i + 1 < recs.size() && recs[i + 1].frame <= now) i++;
+    uint32_t packet = 0;
+    if (!recs.empty() && recs[i].frame <= now) {
+        const PadRec& r = recs[i];
+        *(uint16_t*)(base + st + 4) = _byteswap_ushort(r.b); base[st + 6] = r.lt; base[st + 7] = r.rt;
+        *(uint16_t*)(base + st + 8) = _byteswap_ushort((uint16_t)r.lx); *(uint16_t*)(base + st + 10) = _byteswap_ushort((uint16_t)r.ly);
+        *(uint16_t*)(base + st + 12) = _byteswap_ushort((uint16_t)r.rx); *(uint16_t*)(base + st + 14) = _byteswap_ushort((uint16_t)r.ry);
+        packet = (uint32_t)i + 1;
+    }
+    wr32(base, st, packet);
+    return true;
+}
+static void input_record(uint8_t* base, uint32_t st) {
+    static const char* path = getenv("BCR1_INPUTREC");
+    if (!path) return;
+    static std::mutex m;
+    std::lock_guard<std::mutex> g(m);
+    static FILE* f = fopen(path, "w");
+    static uint8_t last[12]; static bool any = false;
+    if (!f || (any && !memcmp(last, base + st + 4, 12))) return;
+    memcpy(last, base + st + 4, 12); any = true;
+    auto s16 = [&](uint32_t o) { return (int)(int16_t)_byteswap_ushort(*(uint16_t*)(base + st + o)); };
+    fprintf(f, "%llu %u %04X %u %u %d %d %d %d\n", (unsigned long long)gpu_frame_number(), (unsigned)(GetTickCount64() - input_t0()),
+            _byteswap_ushort(*(uint16_t*)(base + st + 4)), base[st + 6], base[st + 7], s16(8), s16(10), s16(12), s16(14));
+    fflush(f);
+}
 static void XamInputGetState_(PPCContext& ctx, uint8_t* base) {
     uint32_t user = ctx.r3.u32, st = ctx.r5.u32;
     static std::atomic<uint32_t> calls{0};
@@ -1979,7 +2033,8 @@ static void XamInputGetState_(PPCContext& ctx, uint8_t* base) {
         *(uint16_t*)(base + st + 8) = _byteswap_ushort((uint16_t)lx);
         *(uint16_t*)(base + st + 10) = _byteswap_ushort((uint16_t)ly);
     }
-    if (!kAutoEnv && st) {                                    // a simulated pattern takes priority over a real pad
+    const bool played = !kAutoEnv && st && input_play(base, st);
+    if (!kAutoEnv && st && !played) {                         // a simulated pattern takes priority over a real pad
         XINPUT_STATE xs;
         if (host_pad_read(xs)) {
             const XINPUT_GAMEPAD& g = xs.Gamepad;             // same button bits as the console
@@ -1993,7 +2048,8 @@ static void XamInputGetState_(PPCContext& ctx, uint8_t* base) {
             *(uint16_t*)(base + st + 14) = _byteswap_ushort((uint16_t)g.sThumbRY);
         }
     }
-    if (st) settings_capture_filter(base + st);   // Controls screen: swallow the buttons that can be assigned, and note which one was pressed
+    if (st && !played) settings_capture_filter(base + st);   // Controls screen: swallow the buttons that can be assigned, and note which one was pressed
+    if (st && !played) input_record(base, st);
     if (st) upgrades_poll_pad(_byteswap_ushort(*(uint16_t*)(base + st + 4)), base[st + 6], base[st + 7]);   // the upgrade cycle buttons (upgradecycle.cpp), whichever inputs they are bound to
     ctx.r3.u64 = 0;
 }
