@@ -293,7 +293,8 @@ static ComPtr<ID3DBlob> compile_cached(const std::string& src, const char* entry
     return blob;
 }
 
-static const char* kVOut = "struct VOut { float4 pos : SV_Position; float4 o[16] : TEXCOORD; };\n";
+// res: the part of the D3D9 half-pixel shift still missing, in host pixels per axis (see the vertex shader epilogue).
+static const char* kVOut = "struct VOut { float4 pos : SV_Position; float4 o[16] : TEXCOORD; float2 res : RESID; };\n";
 
 // BCR1_VRR: for a G-Sync or FreeSync display. The game clock runs at exactly 60 Hz and each frame is presented at a fixed time after its tick,
 // with no wait for a refresh, so the panel follows the game. On a display without variable refresh this tears, so it is opt-in.
@@ -391,7 +392,7 @@ static bool device_init() {
         "  float d01=dot(p1-p0,p1-p0), d12=dot(p2-p1,p2-p1), d20=dot(p0-p2,p0-p2);\n"
         "  int c = (d12>=d01 && d12>=d20) ? 0 : ((d20>=d01) ? 1 : 2);\n"
         "  VOut C=v[c], A=v[(c+1)%3], B=v[(c+2)%3], D;\n"
-        "  D.pos=A.pos+B.pos-C.pos; for(int i=0;i<16;i++) D.o[i]=A.o[i]+B.o[i]-C.o[i];\n"
+        "  D.pos=A.pos+B.pos-C.pos; for(int i=0;i<16;i++) D.o[i]=A.o[i]+B.o[i]-C.o[i]; D.res=A.res+B.res-C.res;\n"
         "  os.Append(A); os.Append(C); os.Append(B); os.Append(D); }\n";
     if (auto b = compile_cached(gs, "main", "gs_5_0")) g_dev->CreateGeometryShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &g_gsRect);
     const char* blitVs = "float4 main(uint i : SV_VertexID) : SV_Position { float2 t=float2((i<<1)&2,i&2); return float4(t.x*2-1,1-t.y*2,0,1); }\n";
@@ -553,7 +554,7 @@ cbuffer CS : register(b1) {
   int4 tfsw[32];
   float4 tfp[32];   // uv scale x/y, exp scale, cube/unused
   uint4 tfsg[32];
-  float4 tfi[32];   // 1/width, 1/height of the bound host texture
+  float4 tfi[32];   // 1/width, 1/height of the bound host texture; zw: largest uv a clamped fetch may reach (1e30 = none)
 };
 Texture2D T2[16] : register(t0);
 TextureCube TC[16] : register(t16);
@@ -923,6 +924,7 @@ struct Translator {
             if (denorm) B += S(" uv*=tfi[%u].xy;\n", slot);
             else B += S(" uv*=tfscale(%u);\n", slot);
             if (ox != 0 || oy != 0) B += S(" uv+=float2(%g,%g)*tfi[%u].xy;\n", ox, oy, slot);
+            B += S(" uv=min(uv,tfi[%u].zw);\n", slot);                    // clamp at the fetched size inside a larger resolve surface
             if (explicitLod) smp = S("T2[%u].SampleLevel(SS[%u],uv,%s)", slot, slot, lod.c_str());
             else if (bias) smp = S("T2[%u].SampleBias(SS[%u],uv,%g)", slot, slot, bias / 16.0f);
             else smp = S("T2[%u].Sample(SS[%u],uv)", slot, slot);
@@ -1074,7 +1076,7 @@ static XShader* build_shader(const std::vector<uint32_t>& code, bool isVs, uint3
         if (T.useArray) src += " r[0].x=(float)((int)vid+(int)vpW.y);\n";
         else if (T.usedRegs.count(0)) src += " r0.x=(float)((int)vid+(int)vpW.y);\n";
         src += T.body;
-        src += " VOut o; for(int i=0;i<16;i++) o.o[i]=oI[i];\n"
+        src += " VOut o; for(int i=0;i<16;i++) o.o[i]=oI[i]; o.res=0;\n"
                " float w=oPos.w; if(vpW.x==0.0) w=1.0/w;\n"
                " float2 xy=oPos.xy; if(vpZ.z!=0.0) xy*=w;\n"
                " float z=oPos.z; if(vpZ.w!=0.0) z*=w;\n"
@@ -1082,7 +1084,11 @@ static XShader* build_shader(const std::vector<uint32_t>& code, bool isVs, uint3
                " precise float4 finalPos=float4(xy*vpNdc.xy+w*vpNdc.zw, z*vpZ.x+w*vpZ.y, w);\n"
                // 2D art is authored half a pixel off (-0.5 to 719.5). Above render scale 1 the half host pixel falls short of the edge and loses the last row and column.
                " if(vpSnap.x>0.0 && w==1.0){ float2 g=(finalPos.xy*float2(0.5,-0.5)+0.5)*vpSnap.xy-vpSnap.w; float2 f=abs(frac(g)-0.5);\n"
-               "  finalPos.xy+=float2(f.x<0.016?vpSnap.z*2.0/vpSnap.x:0.0, f.y<0.016?-vpSnap.z*2.0/vpSnap.y:0.0); }\n"
+               "  finalPos.xy+=float2(f.x<0.016?vpSnap.z*2.0/vpSnap.x:0.0, f.y<0.016?-vpSnap.z*2.0/vpSnap.y:0.0);\n"
+               // Vertices on whole guest pixels (fullscreen passes) keep only the half host pixel, so their edges still cover the first row and column.
+               // Their attributes are what's left short: the pixel shader moves them back the rest of the half guest pixel. Without it every
+               // downsample at render scale 4 drifted 3/8 of a texel up and left, and the title's bloom glow sat off the logo.
+               "  float k=vpSnap.z/(2.0*vpSnap.w); o.res=float2(f.x<0.016?0.0:k, f.y<0.016?0.0:k); }\n"
                " o.pos=finalPos;\n"
                " return o; }\n";
     } else {
@@ -1092,6 +1098,8 @@ static XShader* build_shader(const std::vector<uint32_t>& code, bool isVs, uint3
         // Interpolators arrive in r0..r15. Registers used only as temps get harmless initial values.
         std::string d = T.decls();
         src += d;
+        // Screen-space attributes are affine, so their per-pixel derivatives give the value where the D3D9 rasteriser would have sampled.
+        src += " if(true){ float2 rk=In.res; bool on=(rk.x!=0.0||rk.y!=0.0); for(int i=0;i<16;i++){ float4 v=In.o[i]-ddx_fine(In.o[i])*rk.x-ddy_fine(In.o[i])*rk.y; In.o[i]=on?v:In.o[i]; } }\n";
         for (int i = 0; i < 16; i++) {
             if (T.useArray) src += S(" r[%d]=In.o[%d];\n", i, i);
             else if (T.usedRegs.count(i)) src += S(" r%d=In.o[%d];\n", i, i);
@@ -1276,7 +1284,14 @@ static DXGI_FORMAT rt_dxgi(uint32_t f) {
     return DXGI_FORMAT_R8G8B8A8_UNORM;
 }
 // Host targets are as tall as the pitch could reach inside 10 MB of EDRAM at 32 bpp, since the height is never stated.
-static void rt_size(uint32_t pitch, uint32_t& w, uint32_t& h) { w = std::max(pitch, 16u); h = std::clamp(align_up(2621440u / w, 8), 720u, 8192u); }
+// Capped so the scaled height stays within D3D11's 16384 texture and viewport limit: at render scale 3 and 4 an
+// 8192-row target (pitch 320 and below, the blur chain) got a 16384-row texture behind a viewport twice as tall,
+// which drew the depth-of-field downsample as a smear in the top rows and left the blurred image black. The DOF pass
+// then blended that black over everything it treats as far, which is all of the sky.
+static void rt_size(uint32_t pitch, uint32_t& w, uint32_t& h) {
+    w = std::max(pitch, 16u);
+    h = std::min(std::clamp(align_up(2621440u / w, 8), 720u, 8192u), (16384u / (uint32_t)g_resScale) & ~7u);
+}
 
 static Rt* get_color_rt(uint32_t base, uint32_t fmt, uint32_t pitch) {
     uint64_t key = ((uint64_t)base << 32) | ((uint64_t)fmt << 16) | (pitch & 0xFFFF);
@@ -2359,6 +2374,7 @@ static void issue_draw(uint32_t init, const uint32_t* inlineIdx, uint32_t dmaBas
     ID3D11SamplerState* samps[16] = {};
     for (int s = 0; s < 16; s++) {
         cb.tfp[s * 4] = 1; cb.tfp[s * 4 + 1] = 1; cb.tfp[s * 4 + 2] = 1; cb.tfp[s * 4 + 3] = 0;
+        cb.tfi[s * 4 + 2] = 1e30f; cb.tfi[s * 4 + 3] = 1e30f;               // no uv limit
     }
     auto bind_tex = [&](const TexUse& u) {
         const uint32_t* tf = &g_regs[R_FETCH + u.slot * 6];
@@ -2389,6 +2405,13 @@ static void issue_draw(uint32_t init, const uint32_t* inlineIdx, uint32_t dmaBas
             bool wantsRaw = sf->rawSrv && sf->rawCurrent && fmt != 22 && fmt != 23;   // depth read as bytes, not as a depth format
             srvs[u.slot] = wantsRaw ? sf->rawSrv.Get() : sf->srv.Get();
             cb.tfp[u.slot * 4] = (float)w / sf->w; cb.tfp[u.slot * 4 + 1] = (float)h / sf->h;
+            // A resolve surface is as wide as its pitch, so it can be larger than the texture the game fetches (bloom levels: 80x45 in a
+            // 96-pitch surface, 40x22 in 64, 20x11 in 32). Texel steps are in surface texels, and a clamped fetch has to stop at the
+            // fetch's last texel: the console never sees the padding, which here held stale pixels that the blur chain spread into a
+            // bright band at the right edge of the title glow.
+            cb.tfi[u.slot * 4] = 1.0f / sf->w; cb.tfi[u.slot * 4 + 1] = 1.0f / sf->h;
+            if (w < sf->w && ((tf[0] >> 10) & 7) == 2) cb.tfi[u.slot * 4 + 2] = (w - 0.5f) / sf->w;
+            if (h < sf->h && ((tf[0] >> 13) & 7) == 2) cb.tfi[u.slot * 4 + 3] = (h - 0.5f) / sf->h;
             return;
         }
         {   // The console fills the channels a format doesn't store: one channel reads as RRRR, two channels as RGGG. D3D gives (R,0,0,1) and (R,G,0,1).
