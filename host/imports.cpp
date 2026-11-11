@@ -2772,6 +2772,11 @@ void register_all_imports() {
     register_by_name("XamUserWriteProfileSettings",        XamUserWriteProfileSettings_);
     register_by_name("XamUserAreUsersFriends",             XamUserAreUsersFriends_);
     register_by_name("XamShowSigninUI",                    XamShowSigninUI_);
+    // Xbox Live screens (the Database's "BC Trailer" opens the Marketplace to download it): they open and close at once, and the game stays where it was.
+    register_by_name("XamShowMarketplaceUI",               XamShowSigninUI_);
+    register_by_name("XamShowFriendsUI",                   XamShowSigninUI_);
+    register_by_name("XamShowGamerCardUIForXUID",          XamShowSigninUI_);
+    register_by_name("XamShowPlayersUI",                   XamShowSigninUI_);
     register_by_name("XamShowMessageBoxUI",                XamShowMessageBoxUI_);
     register_by_name("XamShowMessageBoxUIEx",              XamShowMessageBoxUI_);
     register_by_name("XamShowDirtyDiscErrorUI",            XamShowDirtyDiscErrorUI_);

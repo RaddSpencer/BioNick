@@ -98,6 +98,16 @@ void add_pc_options(XNode& root) {
         n.kids.push_back(opt("Gamma", "bcr_gamma", { { "50%", "50" }, { "60%", "60" }, { "70%", "70" }, { "80%", "80" }, { "90%", "90" }, { "100%", "100" }, { "110%", "110" }, { "120%", "120" }, { "130%", "130" }, { "140%", "140" }, { "150%", "150" } }));
         n.kids.push_back(opt("Show FPS", "bcr_fps", { { "Off", "off" }, { "On", "on" } }));
         n.kids.push_back(opt("God Mode", "bcr_god", { { "Off", "off" }, { "On", "on" } }));
+        // "Restart Now: No / Yes", shown while a change needs a restart (Render Scale, Window Size, VSync: the poll in settings.cpp sets bcr_pending).
+        // Options pages only render MenuOption rows (a MenuBtn with a notice never appears there), so choosing Yes is the confirmation; the poll then
+        // restarts the host with the same command line.
+        XNode rs = opt("Restart Now", "bcr_restart", { { "No", "no" }, { "Yes", "now" } });
+        rs.attrs.push_back({ "active_check_class", "managers.game" });
+        rs.attrs.push_back({ "active_check_function", "compare_menu_setting" });
+        rs.attrs.push_back({ "check_active_param1", "bcr_pending" });
+        rs.attrs.push_back({ "check_active_param2", "1" });
+        if (getenv("BCR1_TESTBTN")) rs.attrs.resize(3);   // test: always shown
+        n.kids.push_back(rs);
         fprintf(stderr, "[overlay] PC Settings options added to the Settings page\n");
         return;
     }

@@ -1276,14 +1276,19 @@ std::string settings_lua_chunk(uint64_t frame, unsigned& every) {
                "if type(ms) ~= 'table' then return 'waiting' end "
                "local v = " + bcr1_values_lua() + " "
                "for k, x in pairs(v) do ms['bcr_' .. k] = x end "
+               "ms.bcr_pending = nil ms.bcr_restart = 'no' "
                "Global.bcr_last = v return 'installed'";
     }
     every = 4; g_pcState = 1;
+    // Render Scale, Window Size and VSync need a restart: their change shows "Restart to Apply" (bundle_overlay.cpp) by setting bcr_pending; that
+    // button's confirmed callback sets bcr_restart, which is cleared here before the restart so a saved copy can't restart the game again.
     return "local g = managers and managers.game local ms = g and rawget(g, '_menu_settings') local last = Global and Global.bcr_last "
            "if type(ms) ~= 'table' or type(last) ~= 'table' then return 'reinstall' end "
-           "local out = {} "
+           "local out = {} local restartKeys = { scale = true, outres = true, vsync = true } "
            "for k, x in pairs(last) do local now = ms['bcr_' .. k] "
-             "if now == nil then ms['bcr_' .. k] = x elseif now ~= x then last[k] = now out[#out + 1] = k .. '=' .. tostring(now) end end "
+             "if now == nil then ms['bcr_' .. k] = x elseif now ~= x then last[k] = now out[#out + 1] = k .. '=' .. tostring(now) "
+               "if restartKeys[k] then ms.bcr_pending = '1' end end end "
+           "if ms.bcr_restart == 'now' then ms.bcr_restart = 'no' ms.bcr_pending = nil out[#out + 1] = 'restart=1' end "
            "if #out == 0 then return nil end return table.concat(out, ';')";
 }
 void settings_lua_result(const std::string& r) {

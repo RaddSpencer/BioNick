@@ -44,7 +44,7 @@ Keyboard stand-ins for pad buttons: `Right Shift` A, `Space` B, `Numpad 0` X, `E
 
 ## In-game options (Help & Options > Settings)
 
-Below the game's own sound settings: Display (window or borderless), Render Scale, Window Size, VSync, Filtering, Antialiasing, Gamma, Show FPS and God Mode. Render Scale, Window Size and VSync take effect at the next start. God Mode makes the player ignore damage, returns them to solid ground after a fall instead of dying, and keeps lives from running out (not in versus matches). Achievements and Leaderboards are not available in this port.
+Below the game's own sound settings: Display (window or borderless), Render Scale, Window Size, VSync, Filtering, Antialiasing, Gamma, Show FPS and God Mode. Render Scale, Window Size and VSync need a restart: after changing one, a "Restart Now" row appears at the bottom of the page, and choosing Yes restarts the game. God Mode makes the player ignore damage, returns them to solid ground after a fall instead of dying, and keeps lives from running out (not in versus matches). Achievements and Leaderboards are not available in this port.
 
 ## Command line
 
