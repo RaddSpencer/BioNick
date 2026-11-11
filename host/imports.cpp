@@ -922,15 +922,24 @@ static void gpu_thread(uint8_t* base) {
             if (g_gpu.wbAddr) PPC_STORE_U32(wb, rptr);
             uint32_t rr = 0x7FC80710; PPC_STORE_U32(rr, rptr);   // CP_RB_RPTR register too
         }
-        // Ring empty: yield for about 2 ms so new work starts promptly, then fall back to sleeping when the game is idle.
+        // Ring empty: yield for a while so new work starts promptly, then poll every 0.1 ms on a high-resolution timer.
+        // While a level loads the render thread uploads one resource at a time and waits for the GPU's fence after each kick, about
+        // 2,400 round trips for Area 01. Sleep(1) here (1-2 ms) made each round trip cost 1.4 ms: 3.4 s of the load, with the
+        // loading screen held for 50-600 ms at a time. BCR1_RINGSLEEP restores Sleep(1) polling, for comparison.
         LARGE_INTEGER waitA, waitB; QueryPerformanceCounter(&waitA);
-        static const bool kRingSleep = getenv("BCR1_RINGSLEEP") != nullptr;  // restores the old Sleep(1) polling, for comparison
+        static const bool kRingSleep = getenv("BCR1_RINGSLEEP") != nullptr;
         if (kRingSleep) Sleep(1);
         else {
             static int idlePolls = 0;
+            static HANDLE idleTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
             uint32_t rw = 0x7FC80714;
             if ((PPC_LOAD_U32(rw) & mask) != rptr) idlePolls = 0;
             else if (idlePolls < 2000) { idlePolls++; std::this_thread::yield(); }
+            else if (idleTimer) {
+                LARGE_INTEGER due; due.QuadPart = -1000;                    // 100 us, relative
+                if (SetWaitableTimer(idleTimer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(idleTimer, 2);
+                else Sleep(1);
+            }
             else Sleep(1);
         }
         QueryPerformanceCounter(&waitB); gpu_note_wait(0, waitB.QuadPart - waitA.QuadPart);
