@@ -137,6 +137,7 @@ PPC_FUNC(sub_826C6AE8) {
 // stack, then luaD_protectedparser(L, z, chunkname), as luaB_loadstring (826DDD30) does. BCR2's ZIO has one more field; this one doesn't.
 void sub_826DD960(PPCContext& __restrict__ ctx, uint8_t* base);              // luaD_protectedparser(L, z, name)
 void sub_826CA418(PPCContext& __restrict__ ctx, uint8_t* base);              // lua_pcall(L, nargs, nresults, errfunc)
+const char* tu1_lua_source();                                                 // tu1.cpp
 static void lua_run_chunk(PPCContext& ctx, uint8_t* base, uint32_t L, const char* text, const char* tag, std::string* result = nullptr) {
     const size_t n = strlen(text) + 1;
     const uint32_t oldSp = ctx.r1.u32, buf = (oldSp - 0x400 - (uint32_t)n) & ~15u, sp = (buf - 0x200) & ~15u;
@@ -206,6 +207,19 @@ PPC_FUNC(sub_826C21C8) {                                   // luaD_precall(L, fu
                     lua_run_here(ctx, base, chunk.c_str(), nullptr, &r);
                     settings_lua_result(r);
                 }
+            }
+        }
+        // Title Update #1 behaviour (tu1.cpp): a small chunk every frame calls the installer, which patches whatever game classes exist and aren't
+        // patched yet. When the game rebuilds its Lua state the installer is gone and the full source is run again.
+        if (settings_tu1()) {
+            static std::atomic<uint64_t> nextTu{ 10 };   // the Lua base library is in place by then
+            uint64_t due = nextTu.load();
+            if (f >= due && nextTu.compare_exchange_strong(due, f + 1)) {
+                static const char* const kCall = "local f = rawget(_G, 'bcr_tu1_install') if not f then return 'need' end return f()";
+                std::string r;
+                lua_run_here(ctx, base, kCall, nullptr, &r);
+                if (r == "need") { r.clear(); lua_run_here(ctx, base, tu1_lua_source(), "tu1", &r); }
+                if (!r.empty() && r != "tu1:0") fprintf(stderr, "[tu1] %s at frame %llu\n", r.c_str(), (unsigned long long)f);
             }
         }
         // God mode, for testing (never in versus, where every player would become unhittable): the developers' own flag. Damage._god_mode on the player's unit makes it ignore damage, and Player:die with it set moves the

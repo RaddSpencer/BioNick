@@ -62,3 +62,4 @@ bcr1_text_*.txt
 /thirdparty/
 host/saves/
 host/build_release/
+host/build_tu1/

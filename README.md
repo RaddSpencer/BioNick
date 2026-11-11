@@ -73,6 +73,16 @@ bcr1.exe [--log] <basefile.bin> <game content folder>
 | `aa` | `off`, `fxaa`, `fxaahigh` |
 | `fps`, `god` | `off`, `on` |
 | `gamma` | `100` (50 to 150, percent) |
+| `update` | `on`, `off`: play like the game's Title Update #1 (below), or like the original release |
+
+## Title Update #1
+
+The port plays like the game's official Title Update #1 (version 1.1.0) without needing the update file. Its changes are reproduced in the port's own code:
+
+- Easy and Medium: unlimited lives; a fall, spikes or other hazards put you back on the last solid ground with your health, briefly invincible; the bionic arm can be let out with the Block button while hanging or swinging; swinging into a wall turns you around instead of knocking you off; some destructible walls are solid; the last part of the final level is skipped. Each difficulty button describes its difficulty.
+- Every difficulty: helicopter boss and ending music fixes, challenge room terminals open reliably, electric plates keep their starting state, vertical electric beams push you back the way you came, and a few text fixes (Polish button prompts, German menu).
+
+Set `update=off` in `bcr1.ini` for the original release's behaviour.
 
 ## Known issues and limits
 

@@ -52,6 +52,7 @@ const Def kDefs[] = {
     { "god",     "off",     { "off", "on", nullptr },                          nullptr },
     { "skipsplash", "off",  { "off", "on", nullptr },                          nullptr },             // on: no legal or intro screens, straight to the title screen (read at start)
     { "swapconfirm", "off", { "off", "on", nullptr },                          nullptr },
+    { "update",  "on",      { "on", "off", nullptr },                          nullptr },             // on: Title Update #1 behaviour (tu1.cpp), read at start
     // Which physical input triggers each action. The defaults are the game's own layout.
     { "b_jump",      "a",     { BCR_SOURCES, nullptr }, nullptr },
     { "b_arm",       "b",     { BCR_SOURCES, nullptr }, nullptr },
@@ -115,6 +116,7 @@ void save_ini() {
         fprintf(f, "# display: window or borderless.  scale: auto, 1, 2, 3 or 4 times 1280x720.  vsync: on, or off to show frames at fixed times after the game tick (best on a G-Sync or FreeSync display, else it tears).  buttons: xbox, playstation or switch (the button labels).\n");
         fprintf(f, "# scale: internal render size (1 = 720p, 2 = 1440p, 3 = 2160p).  outres: the size of the picture on screen, auto or 720, 1080, 1440, 2160 (the render is resampled to it).  gamma: percent, 50 to 150.\n");
         fprintf(f, "# nojump: on turns jumping off (the Retro rule: the Death From Above move still works).  god: on makes the player invulnerable with unlimited lives.  skipsplash: on goes straight to the title screen at start.\n");
+        fprintf(f, "# update: on plays like the game's Title Update #1 (reworked Easy and Medium, and its fixes), off like the original release.\n");
         fprintf(f, "# swapconfirm: on makes the right face button (Xbox B) confirm and the bottom one (Xbox A) cancel in the menus.\n");
         fprintf(f, "# b_*: the pad input that triggers each action: a b x y lb rb lt rt l3 r3.  k_*: its key or mouse button (key_a, key_space, key_lshift, mouse_left, mouse_wheel_up, ...).\n");
         for (const Def& d : kDefs) fprintf(f, "%s=%s\n", d.key, values_()[d.key].c_str());
@@ -1298,6 +1300,16 @@ void settings_lua_result(const std::string& r) {
         if (r == "installed") g_pcInstalled = true;
     } else if (r == "reinstall") g_pcInstalled = false;
     else if (!r.empty()) { fprintf(stderr, "[settings] changed in the menu: %s\n", r.c_str()); settings_apply_from_lua(r); }
+}
+
+// Title Update #1 behaviour (tu1.cpp): the "update" setting, read once at start; BCR1_NOTU1 turns it off for tests.
+bool settings_tu1() {
+    static const bool kOn = [] {
+        if (getenv("BCR1_NOTU1")) return false;
+        std::lock_guard<std::mutex> lk(lock_());
+        return values_()["update"] != "off";
+    }();
+    return kOn;
 }
 
 // God mode (hooks.cpp applies it): the "god" setting, or BCR1_GODMODE for tests.

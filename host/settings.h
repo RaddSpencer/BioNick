@@ -26,3 +26,4 @@ std::string settings_lua_chunk(uint64_t frame, unsigned& every);
 void settings_lua_result(const std::string& r);
 // God mode for the player: the "god" setting or BCR1_GODMODE.
 bool settings_god_mode();
+bool settings_tu1();        // Title Update #1 behaviour on (tu1.cpp)
