@@ -138,6 +138,7 @@ PPC_FUNC(sub_826C6AE8) {
 void sub_826DD960(PPCContext& __restrict__ ctx, uint8_t* base);              // luaD_protectedparser(L, z, name)
 void sub_826CA418(PPCContext& __restrict__ ctx, uint8_t* base);              // lua_pcall(L, nargs, nresults, errfunc)
 const char* tu1_lua_source();                                                 // tu1.cpp
+const char* swing_lua_source();                                               // swing.cpp
 static void lua_run_chunk(PPCContext& ctx, uint8_t* base, uint32_t L, const char* text, const char* tag, std::string* result = nullptr) {
     const size_t n = strlen(text) + 1;
     const uint32_t oldSp = ctx.r1.u32, buf = (oldSp - 0x400 - (uint32_t)n) & ~15u, sp = (buf - 0x200) & ~15u;
@@ -220,6 +221,23 @@ PPC_FUNC(sub_826C21C8) {                                   // luaD_precall(L, fu
                 lua_run_here(ctx, base, kCall, nullptr, &r);
                 if (r == "need") { r.clear(); lua_run_here(ctx, base, tu1_lua_source(), "tu1", &r); }
                 if (!r.empty() && r != "tu1:0") fprintf(stderr, "[tu1] %s at frame %llu\n", r.c_str(), (unsigned long long)f);
+            }
+        }
+        // Swing Controls (swing.cpp): patches the hanging and swinging states once they exist, and hands them the "swing" setting.
+        // Every frame until both are patched, then every 10 frames, since the game can rebuild its Lua state and the setting can change.
+        {
+            static std::atomic<uint64_t> nextSwing{ 10 };
+            static std::atomic<bool> swingDone{ false };
+            uint64_t due = nextSwing.load();
+            if (f >= due && nextSwing.compare_exchange_strong(due, f + (swingDone ? 10 : 1))) {
+                const char* kCall = settings_swing_bcr2()
+                    ? "rawset(_G, 'bcr_swing_mode', 'bcr2') local f = rawget(_G, 'bcr_swing_install') if not f then return 'need' end return f()"
+                    : "rawset(_G, 'bcr_swing_mode', 'classic') local f = rawget(_G, 'bcr_swing_install') if not f then return 'need' end return f()";
+                std::string r;
+                lua_run_here(ctx, base, kCall, nullptr, &r);
+                if (r == "need") { r.clear(); lua_run_here(ctx, base, swing_lua_source(), "swing", &r); }
+                swingDone = r.size() > 5 && r.compare(r.size() - 5, 5, ":done") == 0;
+                if (!r.empty() && r.rfind("swing:0", 0) != 0) fprintf(stderr, "[swing] %s at frame %llu\n", r.c_str(), (unsigned long long)f);
             }
         }
         // God mode, for testing (never in versus, where every player would become unhittable): the developers' own flag. Damage._god_mode on the player's unit makes it ignore damage, and Player:die with it set moves the

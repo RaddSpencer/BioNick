@@ -20,6 +20,7 @@
 #include "shaderpack.h"
 #include "paths.h"
 #include "kbm.h"
+#include "bundle_overlay.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -194,6 +195,8 @@ void gpu_set_texfilter(int mode) { g_texFilter = mode < 0 ? 0 : mode > 6 ? 6 : m
 void gpu_set_aa(int mode) { g_aaMode = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
 // Frames per second and average frame time over the last quarter second, for the FPS display. Written by the render thread at each present.
 static std::atomic<float> g_fpsNow{0.0f}, g_msNow{0.0f};
+static std::atomic<bool> g_showFps{false};
+void gpu_set_show_fps(bool on) { g_showFps = on; }   // the "Show FPS" setting: draw_fps puts the counter in the top-right corner of the picture
 std::string gpu_fps_text() { char b[48]; snprintf(b, sizeof b, "%.0f FPS  %.1f ms", g_fpsNow.load(), g_msNow.load()); return b; }
 static void note_present_for_fps() {
     static LARGE_INTEGER last{}, freq{}; static int frames = 0;
@@ -1633,6 +1636,115 @@ static HostTex* button_override() {
     fprintf(stderr, "[buttons] set %d loaded from %ls (%ux%u)\n", s, path.c_str(), w, h);
     return &t;
 }
+// ---- BCR1's button prompts are one small DXT5 texture per button (db/texture/h/hud_btn_a.dds and so on: 64x64, the bumpers 64x32), not BCR2's atlas.
+// A texture is recognised when it is uploaded: its blocks are the same as the DDS file's in quick.bundle. While "Button Labels" picks a set, the
+// matching glyph is cut from that set's atlas (assets\buttons\<set>.png, the BCR2 layout at 3x) and drawn into the box the original art covers.
+// The d-pad and the PC key pictures have no replacement and stay as they are.
+struct PromptGlyph { const char* file; int x0, y0, x1, y1; };                    // bounds in the 256x256 BCR2 atlas (tools/bake_buttons.ps1)
+static const PromptGlyph kPromptGlyphs[] = {
+    { "a", 10, 141, 54, 185 }, { "b", 74, 141, 118, 185 }, { "x", 138, 141, 182, 185 }, { "y", 202, 141, 246, 185 },
+    { "lb", 131, 11, 190, 52 }, { "rb", 196, 11, 255, 52 }, { "ls", 202, 77, 246, 121 }, { "rs", 139, 77, 183, 121 },
+    { "back", 9, 70, 78, 122 }, { "start", 136, 198, 205, 250 },
+};
+static const int kPromptCount = (int)(sizeof(kPromptGlyphs) / sizeof(kPromptGlyphs[0]));
+struct PromptOrig { bool tried = false, ok = false; uint32_t w = 0, h = 0; std::vector<uint8_t> blocks; int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0; };
+static PromptOrig g_promptOrig[kPromptCount];
+static std::unordered_map<uint64_t, std::pair<int, uint64_t>> g_promptKeys;     // texture key -> (glyph, content hash)
+static HostTex g_promptTex[4][kPromptCount];
+static bool g_promptFailed[4][kPromptCount] = {};
+// The original's blocks from the bundle, and the box its alpha covers (from the DXT5 alpha blocks).
+static PromptOrig& prompt_orig(int i) {
+    PromptOrig& o = g_promptOrig[i];
+    if (o.tried) return o;
+    std::vector<uint8_t> dds;
+    if (!overlay_bundle_file(std::string("db/texture/h/hud_btn_") + kPromptGlyphs[i].file + ".dds", dds)) return o;   // not opened yet: try again later
+    o.tried = true;
+    if (dds.size() < 128 + 16 || memcmp(dds.data(), "DDS ", 4) != 0 || memcmp(&dds[84], "DXT5", 4) != 0) { fprintf(stderr, "[prompts] hud_btn_%s.dds is not DXT5\n", kPromptGlyphs[i].file); return o; }
+    memcpy(&o.h, &dds[12], 4); memcpy(&o.w, &dds[16], 4);
+    const size_t n = (size_t)((o.w + 3) / 4) * ((o.h + 3) / 4) * 16;
+    if (dds.size() < 128 + n) return o;
+    o.blocks.assign(dds.begin() + 128, dds.begin() + 128 + n);
+    o.bx0 = (int)o.w; o.by0 = (int)o.h; o.bx1 = 0; o.by1 = 0;
+    const uint32_t bw = (o.w + 3) / 4;
+    for (size_t b = 0; b < n / 16; b++) {
+        const uint8_t* blk = &o.blocks[b * 16];
+        uint8_t pal[8] = { blk[0], blk[1] };
+        if (pal[0] > pal[1]) for (int k = 1; k < 7; k++) pal[k + 1] = (uint8_t)(((7 - k) * pal[0] + k * pal[1]) / 7);
+        else { for (int k = 1; k < 5; k++) pal[k + 1] = (uint8_t)(((5 - k) * pal[0] + k * pal[1]) / 5); pal[6] = 0; pal[7] = 255; }
+        uint64_t bits = 0; for (int k = 0; k < 6; k++) bits |= (uint64_t)blk[2 + k] << (8 * k);
+        for (int t = 0; t < 16; t++) {
+            if (pal[(bits >> (3 * t)) & 7] < 48) continue;
+            const int x = (int)(b % bw) * 4 + t % 4, y = (int)(b / bw) * 4 + t / 4;
+            o.bx0 = std::min(o.bx0, x); o.by0 = std::min(o.by0, y); o.bx1 = std::max(o.bx1, x + 1); o.by1 = std::max(o.by1, y + 1);
+        }
+    }
+    if (o.bx1 <= o.bx0) { o.bx0 = 0; o.by0 = 0; o.bx1 = (int)o.w; o.by1 = (int)o.h; }
+    o.ok = true;
+    fprintf(stderr, "[prompts] hud_btn_%s: %ux%u, art in %d,%d-%d,%d\n", kPromptGlyphs[i].file, o.w, o.h, o.bx0, o.by0, o.bx1, o.by1);
+    return o;
+}
+// Called at each upload of a DXT5 texture: is it one of the prompt pictures?
+static void prompt_note_upload(uint64_t key, uint64_t hash, uint32_t w, uint32_t h, const std::vector<uint8_t>& blocks) {
+    for (int i = 0; i < kPromptCount; i++) {
+        PromptOrig& o = prompt_orig(i);
+        if (!o.ok || o.w != w || o.h != h || o.blocks.size() != blocks.size() || memcmp(o.blocks.data(), blocks.data(), blocks.size()) != 0) continue;
+        g_promptKeys[key] = { i, hash };
+        static std::set<int> seen;
+        if (seen.insert(i).second) fprintf(stderr, "[prompts] hud_btn_%s recognised\n", kPromptGlyphs[i].file);
+        return;
+    }
+    g_promptKeys.erase(key);
+}
+// The replacement for prompt picture i in the current set, or null for the game's own.
+static HostTex* prompt_override(int i) {
+    const int s = gpu_button_set();
+    if (s <= 0 || s > 3 || g_promptFailed[s][i]) return nullptr;
+    HostTex& t = g_promptTex[s][i];
+    if (t.srv) return &t;
+    g_promptFailed[s][i] = true;                                                  // until it is made
+    static std::vector<uint8_t> atlas[4]; static uint32_t aw[4] = {}, ah[4] = {}; static bool tried[4] = {};
+    static const wchar_t* names[4] = { L"", L"xbox", L"playstation", L"switch" };
+    if (!tried[s]) {
+        tried[s] = true;
+        const std::wstring path = assets_dir() + L"\\buttons\\" + names[s] + L".png";
+        if (!load_png_rgba(path, atlas[s], aw[s], ah[s])) { atlas[s].clear(); fprintf(stderr, "[prompts] could not load %ls\n", path.c_str()); }
+    }
+    PromptOrig& o = prompt_orig(i);
+    if (atlas[s].empty() || !o.ok) return nullptr;
+    const PromptGlyph& g = kPromptGlyphs[i];
+    const float sc = aw[s] / 256.0f;
+    const float sx0 = g.x0 * sc, sy0 = g.y0 * sc, sw = (g.x1 - g.x0) * sc, sh = (g.y1 - g.y0) * sc;
+    // fit the glyph into the original's box, keeping its shape, centred
+    const float bw = (float)(o.bx1 - o.bx0), bh = (float)(o.by1 - o.by0);
+    const float fit = std::min(bw / sw, bh / sh);
+    const float dw = sw * fit, dh = sh * fit, dx0 = o.bx0 + (bw - dw) / 2, dy0 = o.by0 + (bh - dh) / 2;
+    std::vector<uint8_t> px((size_t)o.w * o.h * 4, 0);
+    const int kSub = 4;
+    for (uint32_t y = 0; y < o.h; y++) for (uint32_t x = 0; x < o.w; x++) {
+        float r = 0, gg = 0, b = 0, a = 0;
+        for (int j = 0; j < kSub; j++) for (int k = 0; k < kSub; k++) {
+            const float u = (x + (k + 0.5f) / kSub - dx0) / dw, v = (y + (j + 0.5f) / kSub - dy0) / dh;
+            if (u < 0 || v < 0 || u >= 1 || v >= 1) continue;
+            const uint32_t ax = std::min((uint32_t)(sx0 + u * sw), aw[s] - 1), ay = std::min((uint32_t)(sy0 + v * sh), ah[s] - 1);
+            const uint8_t* q = &atlas[s][((size_t)ay * aw[s] + ax) * 4];
+            const float qa = q[3] / 255.0f;
+            r += q[0] * qa; gg += q[1] * qa; b += q[2] * qa; a += qa;
+        }
+        uint8_t* d = &px[((size_t)y * o.w + x) * 4];
+        if (a > 0) { d[0] = (uint8_t)std::lround(r / a); d[1] = (uint8_t)std::lround(gg / a); d[2] = (uint8_t)std::lround(b / a); }
+        d[3] = (uint8_t)std::lround(255.0f * a / (kSub * kSub));
+    }
+    D3D11_TEXTURE2D_DESC d{}; d.Width = o.w; d.Height = o.h; d.MipLevels = 0; d.ArraySize = 1; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &t.tex))) return nullptr;
+    g_dev->CreateShaderResourceView(t.tex.Get(), nullptr, &t.srv);
+    g_ctx->UpdateSubresource(t.tex.Get(), 0, nullptr, px.data(), o.w * 4, 0);
+    g_ctx->GenerateMips(t.srv.Get());
+    t.hostW = o.w; t.hostH = o.h; t.levels = 0;
+    g_promptFailed[s][i] = false;
+    fprintf(stderr, "[prompts] set %d: hud_btn_%s made (%ux%u)\n", s, g.file, o.w, o.h);
+    return &t;
+}
 // ---- the third start-up screen (the save warning) is a 1024x256 RGBA texture. assets\splash\save_warning_color.png and save_warning_alpha.png (red, green and blue from the
 // first, alpha from the red channel of the second) replace it, so it can say PC instead of Xbox 360. Recognised by a hash of its guest memory, like the button atlas.
 static const uint64_t kSplashHash = 0x12CF43706632E13Full;                                        // the [splash] log line prints the real value
@@ -1704,6 +1816,10 @@ static HostTex* get_texture(const FetchInfo& fi) {
         if (seenAtlas.insert(key ^ h).second) fprintf(stderr, "[buttons] 256x256 RGBA texture at %08X hash %016llX%s\n", fi.base, (unsigned long long)h, (kButtonAtlasHash && h == kButtonAtlasHash) ? " (the button atlas)" : "");
         if (kButtonAtlasHash && h == kButtonAtlasHash) g_buttonKeys.insert(key);
     }
+    if (!g_promptKeys.empty()) {
+        auto pk = g_promptKeys.find(key);
+        if (pk != g_promptKeys.end() && pk->second.second == h) if (HostTex* o = prompt_override(pk->second.first)) return o;
+    }
     if (ht->srv && h == ht->hash) return ht;
     ht->hash = h;
     g_nUploads++; g_upBytes += total + mipBytes;
@@ -1729,6 +1845,7 @@ static HostTex* get_texture(const FetchInfo& fi) {
         if (seenSplash.insert(h).second) fprintf(stderr, "[splash] 1024x256 RGBA texture at %08X hash %016llX%s\n", fi.base, (unsigned long long)h, (kSplashHash && h == kSplashHash) ? " (the save warning)" : "");
         if (kSplashHash && h == kSplashHash) splash_override(out);
     }
+    if (tf.dxgi == DXGI_FORMAT_BC3_UNORM && fi.faces == 1 && hw == 64 && (hh == 64 || hh == 32)) prompt_note_upload(key, h, hw, hh, out);
     { static const char* kDump = getenv("BCR1_TEXDUMP"); if (kDump) dump_texture_bmp(kDump, fi.base, fi.fmt, hw, hh, tf, out.data()); }
     const uint32_t levels = maxLevel + 1;
     bool same = ht->tex && ht->hostW == hw && ht->hostH == hh && ht->levels == levels;
@@ -2683,10 +2800,8 @@ static void issue_draw(uint32_t init, const uint32_t* inlineIdx, uint32_t dmaBas
     }
 }
 
-static void draw_sprites(int px, int py, int pw, int ph) {
-    std::vector<GpuSprite> list;
-    { std::lock_guard<std::mutex> lk(g_spriteLock); list = g_sprites; }
-    if (list.empty()) return;
+static void draw_picture(ID3D11ShaderResourceView* srv, float dx0, float dy0, float dw, float dh);
+static bool make_sprite_shader() {
     if (!g_psSprite) {
         const char* ps = "Texture2D src:register(t0); SamplerState smp:register(s0); cbuffer P:register(b2){ float2 ofs; float2 scale; uint swaprb; float gam; float pv; float aa; };\n"
                          "float4 main(float4 p:SV_Position):SV_Target { return src.SampleLevel(smp,(p.xy-ofs)/scale,0); }\n";
@@ -2697,11 +2812,22 @@ static void draw_sprites(int px, int py, int pw, int ph) {
         bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         g_dev->CreateBlendState(&bd, &g_blendAlpha);
     }
-    if (!g_psSprite || !g_blendAlpha) return;
+    return g_psSprite && g_blendAlpha;
+}
+static void draw_sprites(int px, int py, int pw, int ph) {
+    std::vector<GpuSprite> list;
+    { std::lock_guard<std::mutex> lk(g_spriteLock); list = g_sprites; }
+    if (list.empty() || !make_sprite_shader()) return;
     for (const GpuSprite& s : list) {
         ID3D11ShaderResourceView* srv = sprite_srv(s.icon);
         if (!srv) continue;
-        const float dx0 = px + s.x / 1280.0f * pw, dy0 = py + s.y / 720.0f * ph, dw = s.w / 1280.0f * pw, dh = s.h / 720.0f * ph;
+        draw_picture(srv, px + s.x / 1280.0f * pw, py + s.y / 720.0f * ph, s.w / 1280.0f * pw, s.h / 720.0f * ph);
+    }
+}
+
+// One picture, alpha-blended into the back buffer at (dx0, dy0), dw x dh back-buffer pixels. Needs g_psSprite and g_blendAlpha (draw_sprites makes them).
+static void draw_picture(ID3D11ShaderResourceView* srv, float dx0, float dy0, float dw, float dh) {
+    {
         ID3D11ShaderResourceView* nul[32] = {};
         g_ctx->PSSetShaderResources(0, 32, nul);
         ID3D11RenderTargetView* rtv = g_backRtv.Get();
@@ -2730,6 +2856,55 @@ static void draw_sprites(int px, int py, int pw, int ph) {
         g_ctx->PSSetShaderResources(0, 1, nul);
         g_ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
     }
+}
+
+// The FPS counter ("Show FPS"): the text of gpu_fps_text drawn with GDI into a small texture whenever it changes (twice a second), white on a
+// translucent dark box, in the top-right corner of the picture (the map screen's prompts are top left). Its size follows the picture's height.
+static void draw_fps(int px, int py, int pw, int ph) {
+    if (!g_showFps.load() || !make_sprite_shader()) return;
+    static ComPtr<ID3D11Texture2D> tex; static ComPtr<ID3D11ShaderResourceView> srv;
+    static std::string shown; static int texW = 0, texH = 0, fontH = 0;
+    const int wantFont = std::max(14, ph / 36);
+    const std::string text = gpu_fps_text();
+    if (text != shown || wantFont != fontH || !srv) {
+        shown = text; fontH = wantFont;
+        HDC dc = CreateCompatibleDC(nullptr);
+        HFONT font = CreateFontA(-fontH, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, "Segoe UI");
+        HGDIOBJ oldFont = SelectObject(dc, font);
+        SIZE sz{}; GetTextExtentPoint32A(dc, text.c_str(), (int)text.size(), &sz);
+        const int pad = std::max(4, fontH / 4);
+        const int w = sz.cx + pad * 2, h = sz.cy + pad;
+        BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+        void* bits = nullptr;
+        HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (bmp && bits) {
+            HGDIOBJ oldBmp = SelectObject(dc, bmp);
+            memset(bits, 0, (size_t)w * h * 4);
+            SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255, 255, 255));
+            TextOutA(dc, pad, pad / 2, text.c_str(), (int)text.size());
+            GdiFlush();
+            std::vector<uint32_t> px32((size_t)w * h);
+            const uint32_t* src = (const uint32_t*)bits;
+            for (size_t i = 0; i < px32.size(); i++) {             // coverage from the grey text; box alpha 0.55 under it; straight (not premultiplied) alpha
+                const float c = (src[i] & 0xFF) / 255.0f, a = c + 0.55f * (1.0f - c);
+                const uint32_t g = (uint32_t)std::lround(255.0f * (a > 0 ? c / a : 0)), al = (uint32_t)std::lround(255.0f * a);
+                px32[i] = g | (g << 8) | (g << 16) | (al << 24);
+            }
+            if (w != texW || h != texH || !tex) {
+                tex.Reset(); srv.Reset();
+                D3D11_TEXTURE2D_DESC d{}; d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                if (SUCCEEDED(g_dev->CreateTexture2D(&d, nullptr, &tex))) g_dev->CreateShaderResourceView(tex.Get(), nullptr, &srv);
+                texW = w; texH = h;
+            }
+            if (tex) g_ctx->UpdateSubresource(tex.Get(), 0, nullptr, px32.data(), w * 4, 0);
+            SelectObject(dc, oldBmp);
+            DeleteObject(bmp);
+        }
+        SelectObject(dc, oldFont); DeleteObject(font); DeleteDC(dc);
+    }
+    if (!srv) return;
+    const float m = std::max(6.0f, ph / 90.0f);
+    draw_picture(srv.Get(), px + pw - m - texW, py + m, (float)texW, (float)texH);
 }
 
 // The startup screen while shaders compile: white text on black in the game's own font, centred. The text is pictures of the game's rendering of it
@@ -3353,6 +3528,7 @@ static void do_swap(uint32_t front) {
         blit(s->srv.Get(), useRamp ? g_psPresentLut.Get() : g_psPresentPlain.Get(), g_backRtv.Get(), g_backW, g_backH, px, py, px + pw, py + ph, 0, 0, s->swapped, sxs, sys, useRamp ? g_lutSrv.Get() : nullptr, ofs);
         g_blitExtra = nullptr;
         draw_sprites(px, py, pw, ph);
+        draw_fps(px, py, pw, ph);
     } else {
         float c[4] = { 0.05f, 0.0f, 0.1f, 1 };
         g_ctx->ClearRenderTargetView(g_backRtv.Get(), c);

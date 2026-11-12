@@ -90,18 +90,20 @@ void add_pc_options(XNode& root) {
         XNode sp; sp.name = "Space";
         n.kids.push_back(sp);
         n.kids.push_back(opt("Display", "bcr_display", { { "Window", "window" }, { "Borderless", "borderless" } }));
-        n.kids.push_back(opt("Render Scale", "bcr_scale", { { "Auto", "auto" }, { "1x (720p)", "1" }, { "2x (1440p)", "2" }, { "3x (2160p)", "3" }, { "4x (2880p)", "4" } }));
-        n.kids.push_back(opt("Window Size", "bcr_outres", { { "Auto", "auto" }, { "720p", "720" }, { "1080p", "1080" }, { "1440p", "1440" }, { "2160p", "2160" } }));
-        n.kids.push_back(opt("VSync", "bcr_vsync", { { "On", "on" }, { "Off", "off" } }));
+        n.kids.push_back(opt("Render Scale (restart)", "bcr_scale", { { "Auto", "auto" }, { "1x (720p)", "1" }, { "2x (1440p)", "2" }, { "3x (2160p)", "3" }, { "4x (2880p)", "4" } }));
+        n.kids.push_back(opt("Window Size (restart)", "bcr_outres", { { "Auto", "auto" }, { "720p", "720" }, { "1080p", "1080" }, { "1440p", "1440" }, { "2160p", "2160" } }));
+        n.kids.push_back(opt("VSync (restart)", "bcr_vsync", { { "On", "on" }, { "Off", "off" } }));
         n.kids.push_back(opt("Filtering", "bcr_filter", { { "Default", "default" }, { "Bilinear", "bilinear" }, { "Trilinear", "trilinear" }, { "Anisotropic 2x", "aniso2" }, { "Anisotropic 4x", "aniso4" }, { "Anisotropic 8x", "aniso8" }, { "Anisotropic 16x", "aniso16" } }));
         n.kids.push_back(opt("Antialiasing", "bcr_aa", { { "Off", "off" }, { "FXAA", "fxaa" }, { "FXAA High", "fxaahigh" } }));
         n.kids.push_back(opt("Gamma", "bcr_gamma", { { "50%", "50" }, { "60%", "60" }, { "70%", "70" }, { "80%", "80" }, { "90%", "90" }, { "100%", "100" }, { "110%", "110" }, { "120%", "120" }, { "130%", "130" }, { "140%", "140" }, { "150%", "150" } }));
         n.kids.push_back(opt("Show FPS", "bcr_fps", { { "Off", "off" }, { "On", "on" } }));
         n.kids.push_back(opt("God Mode", "bcr_god", { { "Off", "off" }, { "On", "on" } }));
-        // "Restart Now: No / Yes", shown while a change needs a restart (Render Scale, Window Size, VSync: the poll in settings.cpp sets bcr_pending).
-        // Options pages only render MenuOption rows (a MenuBtn with a notice never appears there), so choosing Yes is the confirmation; the poll then
-        // restarts the host with the same command line.
-        XNode rs = opt("Restart Now", "bcr_restart", { { "No", "no" }, { "Yes", "now" } });
+        n.kids.push_back(opt("Swing Controls", "bcr_swing", { { "Classic", "classic" }, { "Rearmed 2", "bcr2" } }));
+        // "Restart to Apply: Later / Restart Now", for a change that needs a restart (Render Scale, Window Size, VSync: the poll in settings.cpp sets
+        // bcr_pending). The game checks a row's active_check only when the page opens, so this row shows when the page is opened again; leaving the page
+        // with a pending change also asks with the game's own Yes/No notice (the poll in settings.cpp). Choosing Restart Now restarts the host with the
+        // same command line.
+        XNode rs = opt("Restart to Apply", "bcr_restart", { { "Later", "no" }, { "Restart Now", "now" } });
         rs.attrs.push_back({ "active_check_class", "managers.game" });
         rs.attrs.push_back({ "active_check_function", "compare_menu_setting" });
         rs.attrs.push_back({ "check_active_param1", "bcr_pending" });
@@ -114,6 +116,50 @@ void add_pc_options(XNode& root) {
     fprintf(stderr, "[overlay] Settings page (pause_options) not found in mainmenu.xmb\n");
 }
 
+// Other changes to the game's menus:
+//  - the main and pause menus lose Leaderboards and Achievements (nothing in this build can show them), and the main menu's "Return to Arcade" (the
+//    Xbox text of mm_quit_game) reads "Quit Game";
+//  - the Controls page of each pad (ctrl_options) swaps the A/B/C preset rows for one row per action, choosing its button (op_ids "bcr_p_<action>";
+//    settings.cpp applies them to the game's controller layouts), and a "Reset Buttons" row.
+void edit_menus(XNode& root) {
+    auto named = [](const XNode& n, const char* nm) { for (auto& a : n.attrs) if (a.first == "name" && a.second == nm) return true; return false; };
+    auto attr = [](const XNode& n, const char* k) -> std::string { for (auto& a : n.attrs) if (a.first == k) return a.second; return std::string(); };
+    for (auto& n : root.kids) {
+        if (n.name != "MenuNode") continue;
+        if (named(n, "main_menu") || named(n, "pause")) {
+            n.kids.erase(std::remove_if(n.kids.begin(), n.kids.end(), [&](const XNode& k) {
+                const std::string id = attr(k, "loc_id"); return k.name == "MenuBtn" && (id == "mm_leaderboards" || id == "mm_achievements"); }), n.kids.end());
+            for (auto& k : n.kids) for (auto& a : k.attrs) if (a.first == "loc_id" && a.second == "mm_quit_game") a.second = "Quit Game";
+        } else if (named(n, "controllers_selection")) {
+            // The Xbox pads' Controller 1-4 buttons also drew a picture of the pad (init_controller_gui) under the page: it would sit over the new rows,
+            // and its labels show the default layout, so it is left out.
+            for (auto& k : n.kids) {
+                if (attr(k, "sub_menu") != "ctrl_options") continue;
+                k.attrs.erase(std::remove_if(k.attrs.begin(), k.attrs.end(), [](const std::pair<std::string, std::string>& a) {
+                    return a.first == "callback" || a.first == "callback_class" || a.first == "param1"; }), k.attrs.end());
+            }
+        } else if (named(n, "ctrl_options")) {
+            n.kids.erase(std::remove_if(n.kids.begin(), n.kids.end(), [&](const XNode& k) {
+                const std::string op = attr(k, "op_id"); return op.size() > 5 && op.compare(op.size() - 5, 5, "_ctrl") == 0; }), n.kids.end());
+            static const std::initializer_list<std::pair<const char*, const char*>> kBtns = {
+                { "bcr_btn_a", "a" }, { "bcr_btn_b", "b" }, { "bcr_btn_x", "x" }, { "bcr_btn_y", "y" }, { "bcr_btn_lb", "lb" }, { "bcr_btn_rb", "rb" },
+                { "bcr_btn_lt", "lt" }, { "bcr_btn_rt", "rt" }, { "bcr_btn_back", "back" } };   // names per Button Labels set: settings.cpp; no stick presses (BCR1 never uses them)
+            XNode sp; sp.name = "Space";
+            n.kids.push_back(sp);
+            n.kids.push_back(opt("Fire", "bcr_p_fire", kBtns));
+            n.kids.push_back(opt("Bionic Arm", "bcr_p_arm", kBtns));
+            n.kids.push_back(opt("Grenade", "bcr_p_grenade", kBtns));
+            n.kids.push_back(opt("Block", "bcr_p_block", kBtns));
+            n.kids.push_back(opt("Next Weapon", "bcr_p_next", kBtns));
+            n.kids.push_back(opt("Previous Weapon", "bcr_p_prev", kBtns));
+            n.kids.push_back(opt("Inventory", "bcr_p_inventory", kBtns));
+            n.kids.push_back(opt("Button Labels", "bcr_buttons", { { "Xbox", "xbox" }, { "PlayStation", "playstation" }, { "Switch", "switch" } }));
+            n.kids.push_back(opt("Swap Confirm & Cancel", "bcr_swapconfirm", { { "Off", "off" }, { "On", "on" } }));
+            n.kids.push_back(opt("Reset Buttons", "bcr_btnreset", { { "No", "no" }, { "Reset to Defaults", "yes" } }));
+        }
+    }
+}
+
 // ---- the virtual bundle ----
 struct Replaced { uint64_t dirPos; uint64_t newOff; std::vector<uint8_t> data; };   // dirPos: file offset of the entry's u64 offset field
 std::mutex g_lock;
@@ -123,6 +169,8 @@ uint64_t g_origSize = 0, g_end = 0;
 std::vector<Replaced> g_repl;
 std::vector<uint8_t> g_dirPatch;      // bytes 16 .. 16 + directory size, patched
 std::vector<uint8_t> g_tail;          // what is served from g_origSize on
+std::string g_bundlePath;             // the bundle as opened, and where its button prompt textures are (overlay_bundle_file)
+std::map<std::string, std::pair<uint64_t, uint32_t>> g_files;
 
 std::string lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
 
@@ -147,6 +195,7 @@ void build(const std::string& path) {
             const char* nm = (const char*)&dir[p + 14];
             std::string full; for (auto& s : stack) full += s + "/"; full += nm;
             const size_t entry = p; p += 14 + strlen(nm) + 1;
+            if (full.compare(0, 21, "db/texture/h/hud_btn_") == 0) g_files[full] = { off, size };
             if (full == "data/menues/mainmenu.xmb" && getenv("BCR1_NOPCMENU") == nullptr) {
                 std::vector<uint8_t> orig(size);
                 _fseeki64(f, (long long)off, SEEK_SET);
@@ -154,6 +203,7 @@ void build(const std::string& path) {
                 XNode root;
                 if (!xmb_read(orig, root)) { fprintf(stderr, "[overlay] could not parse %s\n", full.c_str()); continue; }
                 add_pc_options(root);
+                edit_menus(root);
                 Replaced r{ 16 + entry + 1, next, xmb_write(root) };
                 uint32_t ns = (uint32_t)r.data.size();
                 memcpy(&dir[entry + 1], &r.newOff, 8); memcpy(&dir[entry + 9], &ns, 4);
@@ -163,6 +213,7 @@ void build(const std::string& path) {
         } else break;
     }
     fclose(f);
+    g_bundlePath = path;
     if (g_repl.empty()) return;
     g_dirPatch = std::move(dir);
     const uint64_t tailStart = g_origSize;
@@ -204,4 +255,20 @@ uint32_t overlay_read(const std::string& path, uint64_t pos, uint8_t* dst, uint3
         }
     }
     return got;
+}
+
+bool overlay_bundle_file(const std::string& name, std::vector<uint8_t>& out) {
+    std::string path; uint64_t off; uint32_t size;
+    {
+        std::lock_guard<std::mutex> g(g_lock);
+        auto it = g_files.find(name);
+        if (it == g_files.end() || g_bundlePath.empty()) return false;
+        path = g_bundlePath; off = it->second.first; size = it->second.second;
+    }
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+    out.resize(size);
+    const bool ok = _fseeki64(f, (long long)off, SEEK_SET) == 0 && fread(out.data(), 1, size, f) == size;
+    fclose(f);
+    return ok;
 }

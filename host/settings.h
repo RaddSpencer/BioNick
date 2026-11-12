@@ -27,3 +27,4 @@ void settings_lua_result(const std::string& r);
 // God mode for the player: the "god" setting or BCR1_GODMODE.
 bool settings_god_mode();
 bool settings_tu1();        // Title Update #1 behaviour on (tu1.cpp)
+bool settings_swing_bcr2(); // Swing Controls set to Rearmed 2 (swing.cpp)

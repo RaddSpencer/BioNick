@@ -11,7 +11,7 @@
 //   - a fall, or a hit from spikes and other harmful tiles, puts the player back on the last solid ground with their health, invincible for 3 s
 //   - the arm can be let out while hanging or swinging (the Block input), up to 200 units, stopping at the ground
 //   - swinging into a wall turns the swing around instead of knocking the player off, when the claw is close above
-//   - destructible cave walls are replaced by solid ones; switches stay on after a respawn; part of the final level is skipped
+//   - switches stay on after a respawn; part of the final level is skipped (TU1 also makes destructible cave walls solid: off, see to_static)
 // Every difficulty: electric plates stay in their first on/off state, vertical electric beams push back the way the player came, boss and ending
 // music fixes, and the smaller menu fixes listed at their code.
 #include <cstdint>
@@ -103,7 +103,9 @@ do local g = gm() if g and type(rawget(g, "_patch_data")) ~= "table" then init_p
 -- from moving or dangerous things.
 local kNoGround = { "elevator_lift", "walkway_airvent_01", "walkway_airvent_02", "spike_block_b_1m_bottom", "trap_retracting_1m", "trap_retracting_2m", "moving_platform" }
 local kStatic = { wall_cave_destroyable_hidden = "wall_cave_destroyable_hidden_static", wall_cave_destroyable = "wall_cave_destroyable_static" }
-local function to_static() return wimp() and kStatic or {} end
+-- Off: the _static units are not in the 1.0 game files, and World:spawn_unit with a unit that does not exist crashes the engine (a null read while
+-- Area 04 loaded on Easy/Medium). The walls stay destructible until the units can be provided.
+local function to_static() return {} end
 
 -- Destructible cave walls: a solid copy is spawned in place of each one when the level loads, and the original is moved out of play (slot 0).
 local function make_static(self, list)

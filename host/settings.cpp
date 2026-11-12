@@ -26,6 +26,7 @@ void gpu_set_button_set(int s);
 void gpu_set_gamma(int percent);
 void gpu_set_gamma_preview(bool on);
 std::string gpu_fps_text();
+void gpu_set_show_fps(bool on);
 void gpu_set_texfilter(int mode);
 void gpu_set_aa(int mode);
 
@@ -53,6 +54,7 @@ const Def kDefs[] = {
     { "skipsplash", "off",  { "off", "on", nullptr },                          nullptr },             // on: no legal or intro screens, straight to the title screen (read at start)
     { "swapconfirm", "off", { "off", "on", nullptr },                          nullptr },
     { "update",  "on",      { "on", "off", nullptr },                          nullptr },             // on: Title Update #1 behaviour (tu1.cpp), read at start
+    { "swing",   "classic", { "classic", "bcr2", nullptr },                    nullptr },             // bcr2: hanging and swinging controls as in Rearmed 2 (swing.cpp), applied at once
     // Which physical input triggers each action. The defaults are the game's own layout.
     { "b_jump",      "a",     { BCR_SOURCES, nullptr }, nullptr },
     { "b_arm",       "b",     { BCR_SOURCES, nullptr }, nullptr },
@@ -63,6 +65,16 @@ const Def kDefs[] = {
     { "b_cycleact",  "lt",    { BCR_SOURCES, nullptr }, nullptr },
     { "b_biovision", "rt",    { BCR_SOURCES, nullptr }, nullptr },
     { "b_cyclepas",  "r3",    { BCR_SOURCES, nullptr }, nullptr },
+    // BCR1's own actions and the pad button for each (the Controls page, bundle_overlay.cpp; applied in the game's controller layouts by kBcr1Helpers).
+    // The defaults are the game's preset A.
+#define BCR1_SOURCES "a", "b", "x", "y", "lb", "rb", "lt", "rt", "back"
+    { "p_fire",      "a",     { BCR1_SOURCES, nullptr }, nullptr },
+    { "p_arm",       "b",     { BCR1_SOURCES, nullptr }, nullptr },
+    { "p_grenade",   "x",     { BCR1_SOURCES, nullptr }, nullptr },
+    { "p_block",     "y",     { BCR1_SOURCES, nullptr }, nullptr },
+    { "p_next",      "rb",    { BCR1_SOURCES, nullptr }, nullptr },
+    { "p_prev",      "lb",    { BCR1_SOURCES, nullptr }, nullptr },
+    { "p_inventory", "back",  { BCR1_SOURCES, nullptr }, nullptr },
     // The key or mouse button for each action, as well as the pad button above. Checked by kbm_known.
     { "k_jump",      "key_rshift",      { nullptr }, nullptr },
     { "k_arm",       "key_space",       { nullptr }, nullptr },
@@ -118,6 +130,8 @@ void save_ini() {
         fprintf(f, "# nojump: on turns jumping off (the Retro rule: the Death From Above move still works).  god: on makes the player invulnerable with unlimited lives.  skipsplash: on goes straight to the title screen at start.\n");
         fprintf(f, "# update: on plays like the game's Title Update #1 (reworked Easy and Medium, and its fixes), off like the original release.\n");
         fprintf(f, "# swapconfirm: on makes the right face button (Xbox B) confirm and the bottom one (Xbox A) cancel in the menus.\n");
+        fprintf(f, "# swing: classic, or bcr2 for Rearmed 2's controls while hanging and swinging (up reels in, down lets the arm out, the arm button lets go).\n");
+        fprintf(f, "# p_*: the pad button for each action (fire, arm, grenade, block, next, prev, inventory): a b x y lb rb lt rt back.\n");
         fprintf(f, "# b_*: the pad input that triggers each action: a b x y lb rb lt rt l3 r3.  k_*: its key or mouse button (key_a, key_space, key_lshift, mouse_left, mouse_wheel_up, ...).\n");
         for (const Def& d : kDefs) fprintf(f, "%s=%s\n", d.key, values_()[d.key].c_str());
         fclose(f);
@@ -270,8 +284,7 @@ local GFX = {
 }
 local SETS = {
   { key = "nojump", text = "bcr_pc_nojump", options = { { "off", "bcr_pc_off" }, { "on", "bcr_pc_on" } } },
-  { key = "god", text = "bcr_pc_god", options = { { "off", "bcr_pc_off" }, { "on", "bcr_pc_on" } } },
-  { key = "skipsplash", text = "bcr_pc_skipsplash", main_only = true, options = { { "off", "bcr_pc_off" }, { "on", "bcr_pc_on" } } },
+  { key = "god", text = "bcr_pc_god", options = { { "off", "bcr_pc_off" }, { "on", "bcr_pc_on" } } },  { key = "skipsplash", text = "bcr_pc_skipsplash", main_only = true, options = { { "off", "bcr_pc_off" }, { "on", "bcr_pc_on" } } },
   { key = "buttons", text = "bcr_pc_buttons", main_only = true, options = { { "xbox", "bcr_pc_buttons_xbox" }, { "playstation", "bcr_pc_buttons_playstation" }, { "switch", "bcr_pc_buttons_switch" } } },
   { key = "swapconfirm", text = "bcr_pc_swap", main_only = true, options = { { "off", "bcr_pc_off" }, { "on", "bcr_pc_on" } } },
 }
@@ -1022,6 +1035,7 @@ void settings_apply_to_env() {
     gpu_set_gamma(atoi(values_()["gamma"].c_str()));
     gpu_set_texfilter(filter_from_name(values_()["filter"]));
     gpu_set_aa(aa_from_name(values_()["aa"]));
+    gpu_set_show_fps(values_()["fps"] == "on");
     upgrades_set_source(0, values_()["b_cycleact"].c_str());
     upgrades_set_source(1, values_()["b_cyclepas"].c_str());
     if (bcr1_log_requested()) fprintf(stderr, "[settings] %s: display=%s scale=%s vsync=%s buttons=%s\n", ini_path().c_str(), values_()["display"].c_str(), values_()["scale"].c_str(), values_()["vsync"].c_str(), values_()["buttons"].c_str());
@@ -1247,10 +1261,11 @@ void settings_apply_from_lua(const std::string& changes) {
         else if (k == "gamma") { gpu_set_gamma(atoi(v.c_str())); }
         else if (k == "filter") { gpu_set_texfilter(filter_from_name(v)); fprintf(stderr, "[settings] texture filtering = %s (applied now)\n", v.c_str()); }
         else if (k == "aa") { gpu_set_aa(aa_from_name(v)); fprintf(stderr, "[settings] antialiasing = %s (applied now)\n", v.c_str()); }
+        else if (k == "fps") { gpu_set_show_fps(v == "on"); fprintf(stderr, "[settings] fps = %s (applied now)\n", v.c_str()); }
         else if (k == "buttons") { gpu_set_button_set(button_set_from_name(v)); fprintf(stderr, "[settings] buttons = %s (applied now)\n", v.c_str()); }
         else if (k == "b_cycleact") { upgrades_set_source(0, v.c_str()); fprintf(stderr, "[settings] cycle active upgrade = %s (applied now)\n", v.c_str()); }
         else if (k == "b_cyclepas") { upgrades_set_source(1, v.c_str()); fprintf(stderr, "[settings] cycle passive upgrade = %s (applied now)\n", v.c_str()); }
-        else if ((k[0] == 'b' && k[1] == '_') || (k[0] == 'k' && k[1] == '_') || k == "nojump" || k == "god" || k == "swapconfirm" || k == "gamma" || k == "fps") fprintf(stderr, "[settings] %s = %s (applied now)\n", k.c_str(), v.c_str());
+        else if ((k[0] == 'b' && k[1] == '_') || (k[0] == 'k' && k[1] == '_') || k == "nojump" || k == "god" || k == "swing" || k == "swapconfirm" || k == "gamma" || k == "fps" || (k[0] == 'p' && k[1] == '_')) fprintf(stderr, "[settings] %s = %s (applied now)\n", k.c_str(), v.c_str());
         else fprintf(stderr, "[settings] %s = %s (takes effect after a restart)\n", k.c_str(), v.c_str());
     }
     if (save) save_ini();
@@ -1260,7 +1275,115 @@ void settings_apply_from_lua(const std::string& changes) {
 // The game keeps option values as strings in managers.game._menu_settings. This seeds them from bcr1.ini once the game manager exists, then polls
 // them every 4 frames and hands back what changed as "key=value;key=value" for settings_apply_from_lua. Runs on the game's Lua thread (hooks.cpp).
 // BCR1_NOPCMENU turns it off (and leaves mainmenu.xmb as it is).
-static const char* const kBcr1Keys[] = { "display", "scale", "outres", "vsync", "filter", "aa", "gamma", "fps", "god" };
+static const char* const kBcr1Keys[] = { "display", "scale", "outres", "vsync", "filter", "aa", "gamma", "fps", "god", "swing",
+                                         "p_fire", "p_arm", "p_grenade", "p_block", "p_next", "p_prev", "p_inventory", "buttons", "swapconfirm" };
+// bcr1.ini is the authority: the game also keeps these values in its profile save, and a profile load would put old ones back. So a value that
+// differs from the last one is taken as a change only while one of the pages holding these options is open (H.editing); otherwise it is put back.
+// Helpers the poll calls, kept in Global.bcr_h (the seed runs again whenever the game rebuilds its Lua state, so they come back with it). One line: no -- comments.
+//  buttons: the Controls page's p_* rows. Choosing a button another action has gives that action this one's old button; "Reset Buttons" puts the defaults
+//    back. The choice is written into every preset's Xbox 360 layout in managers.controller._control_setup (gameplay actions only: the menus have their
+//    own connections, menu_use and menu_back, which stay on A and B), and each pad's controller is rebuilt from it. Checked every poll, since a profile
+//    load replaces the layouts with the saved ones. "Swap Confirm & Cancel" swaps the menus' own connections (menu_use on B, menu_back on A).
+//  prompts: the game's button pictures follow the same choices. Text prompts ("$btn_fire;" and so on) come from managers.api._api._lookup (the platform API), and the menus'
+//    get_btn_texture (SideDatabaseNode, NoticeMenu) pick hud_btn_* pictures from fixed per-preset tables, so both are pointed at the chosen buttons.
+//    LT and RT have no picture in the game: they show the bumpers'. (Button Labels, which art those pictures use, is gpu.cpp's glyph override.)
+//  restart_notice: leaving the Settings page (a side page of Help & Options or the pause menu: the page holding the bcr_scale row) with a change that
+//    needs a restart asks with the game's own Yes/No notice; Yes restarts, No leaves bcr_pending set (the Restart to Apply row shows next time).
+static const char* const kBcr1Helpers =
+    "Global.bcr_h = {} local H = Global.bcr_h "
+    "local DEF = { p_fire = 'a', p_arm = 'b', p_grenade = 'x', p_block = 'y', p_next = 'rb', p_prev = 'lb', p_inventory = 'back' } "
+    "local ACT = { p_fire = { 'fire' }, p_arm = { 'rope' }, p_grenade = { 'throw' }, p_block = { 'block' }, p_next = { 'switch_fwd', 'evade_right' }, p_prev = { 'switch_bwd', 'evade_left' }, p_inventory = { 'reset' } } "
+    "local HW = { a = 'a', b = 'b', x = 'x', y = 'y', lb = 'left_shoulder', rb = 'right_shoulder', lt = 'left_trigger', rt = 'right_trigger', l3 = 'left_thumb', r3 = 'right_thumb', back = 'back' } "
+    "H.apply = function(last) "
+      "local cm = managers.controller local cs = cm and cm._control_setup if type(cs) ~= 'table' then return false end "
+      "local changed = false "
+      "for _, set in pairs(cs) do local l = type(set) == 'table' and set['360'] if type(l) == 'table' then "
+        "for key, names in pairs(ACT) do local hw = HW[last[key] or DEF[key]] if hw then for _, nm in ipairs(names) do local list = l[nm] "
+          "if type(list) == 'table' and list[1] and list[1][1] == 'btn' then if #list ~= 1 or list[1][2] ~= hw then l[nm] = { { 'btn', hw } } changed = true end end "
+        "end end end "
+        "local sw = last.swapconfirm == 'on' "
+        "for nm, hw in pairs({ menu_use = sw and 'b' or 'a', menu_back = sw and 'a' or 'b' }) do local list = l[nm] "
+          "if type(list) == 'table' and list[1] and list[1][1] == 'btn' and (#list ~= 1 or list[1][2] ~= hw) then l[nm] = { { 'btn', hw } } changed = true end end "
+      "end end "
+      "if changed then local opts = cm._controller_setup_options or {} "
+        "for _, w in pairs(cm._controllers or {}) do if type(w) == 'table' and w._type == '360' and w._ctrl and alive(w._ctrl) and w.set_ctrl_custom then "
+          "local set = cs[opts[w._id] or 1] or cs[1] if set and set['360'] then w:set_ctrl_custom(set['360']) end end end "
+        "H.applied = (H.applied or 0) + 1 "
+      "end "
+      "return changed "
+    "end "
+    "H.buttons = function(ms, last, out) "
+      "H.prev = H.prev or {} "
+      "if ms.bcr_btnreset == 'yes' then ms.bcr_btnreset = 'no' H.needrefresh = true "
+        "for k, d in pairs(DEF) do if last[k] ~= d then last[k] = d out[#out + 1] = k .. '=' .. d end ms['bcr_' .. k] = d end end "
+      "local n = #out "
+      "for i = 1, n do local k, v = string.match(out[i], '^(p_[a-z]+)=(.*)$') "
+        "if k then for j in pairs(DEF) do if j ~= k and last[j] == v then local old = H.prev[k] or DEF[k] "
+          "last[j] = old ms['bcr_' .. j] = old out[#out + 1] = j .. '=' .. old end end end "
+      "end "
+      "for k in pairs(DEF) do H.prev[k] = last[k] end "
+      "H.apply(last) H.prompts(last) "
+      "local force = false for _, e in ipairs(out) do if string.find(e, '^buttons=') then force = true end end "
+      "if #out > 0 or H.needrefresh then H.needrefresh = nil H.refresh_rows(ms, force) end "
+    "end "
+    "local TEX = { a = 'a', b = 'b', x = 'x', y = 'y', lb = 'lb', rb = 'rb', lt = 'lb', rt = 'rb', l3 = 'ls', r3 = 'rs', back = 'back' } "
+    "local SRCTOK = { a = '$btn_a;', b = '$btn_b;', x = '$btn_x;', y = '$btn_y;', lb = '$btn_lb;', rb = '$btn_rb;', lt = '$btn_lb;', rt = '$btn_rb;', l3 = '$ls;', r3 = '$rs;', back = '$btn_back;' } "
+    "local TOK = { p_fire = '$btn_fire;', p_arm = '$btn_rope;', p_grenade = '$btn_grenade;', p_block = '$btn_block;', p_next = '$wp_fwd_btn;', p_prev = '$wp_bwd_btn;', p_inventory = '$btn_inventory;' } "
+    "local NAMEK = { fire_btn = 'p_fire', rope_btn = 'p_arm', grenade_btn = 'p_grenade', wp_fwd_btn = 'p_next', wp_bwd_btn = 'p_prev' } "
+    "local NAMES = { "
+      "xbox = { a = 'A', b = 'B', x = 'X', y = 'Y', lb = 'LB', rb = 'RB', lt = 'LT', rt = 'RT', l3 = 'L-Stick Click', r3 = 'R-Stick Click', back = 'View' }, "
+      "playstation = { a = 'Cross', b = 'Circle', x = 'Square', y = 'Triangle', lb = 'L1', rb = 'R1', lt = 'L2', rt = 'R2', l3 = 'L3', r3 = 'R3', back = 'Create' }, "
+      "switch = { a = 'B', b = 'A', x = 'Y', y = 'X', lb = 'L', rb = 'R', lt = 'ZL', rt = 'ZR', l3 = 'L-Stick Press', r3 = 'R-Stick Press', back = 'Minus' } } "
+    "H.prompts = function(last) "
+      "local L = managers.localizer "
+      "if type(L) == 'table' and (not H.lk or rawget(L, 'lookup') ~= H.lk) then local orig = L.lookup "
+        "H.lk = function(self, id, ...) if type(id) == 'string' and string.sub(id, 1, 8) == 'bcr_btn_' then local h = Global.bcr_h local t = NAMES[h and h.last and h.last.buttons or 'xbox'] or NAMES.xbox "
+          "local n = t[string.sub(id, 9)] if n then return n end end return orig(self, id, ...) end "
+        "rawset(L, 'lookup', H.lk) end "
+      "H.last = last H.swap = last.swapconfirm == 'on' "
+      "local A = managers.api local api = A and (rawget(A, '_api') or A) local lk = api and rawget(api, '_lookup') "
+      "if type(lk) == 'table' then "
+        "for k, tok in pairs(TOK) do local src = lk[SRCTOK[last[k] or DEF[k]]] local cur = lk[tok] "
+          "if type(src) == 'table' and src.image and (type(cur) ~= 'table' or cur.image ~= src.image or cur[1]) then lk[tok] = { image = src.image, width = src.width, rotation = src.rotation } end end "
+        "local c, x = lk[H.swap and '$btn_b;' or '$btn_a;'], lk[H.swap and '$btn_a;' or '$btn_b;'] local cc = lk['$btn_confirm;'] "
+        "if c and x and (type(cc) ~= 'table' or cc.image ~= c.image) then lk['$btn_confirm;'] = { image = c.image } lk['$btn_cancel;'] = { image = x.image } end "
+        "if not H.rev then H.rev = function() local h = Global.bcr_h return h and h.swap or false end end "
+        "if rawget(api, 'reverse_buttons') ~= H.rev then rawset(api, 'reverse_buttons', H.rev) end if rawget(A, 'reverse_buttons') ~= H.rev then rawset(A, 'reverse_buttons', H.rev) end "
+      "end "
+      "for _, cn in ipairs({ 'SideDatabaseNode', 'NoticeMenu' }) do local cls = rawget(_G, cn) "
+        "if type(cls) == 'table' and type(rawget(cls, 'get_btn_texture')) == 'function' and not rawget(cls, 'bcr_gbt') then local orig = cls.get_btn_texture rawset(cls, 'bcr_gbt', orig) "
+          "rawset(cls, 'get_btn_texture', function(self, name, ...) local h = Global.bcr_h local l = h and h.last "
+            "if l then local k = NAMEK[name] if k then return 'hud_btn_' .. TEX[l[k] or DEF[k]] end "
+              "if name == 'confirm_btn' then return h.swap and 'hud_btn_b' or 'hud_btn_a' end if name == 'back_btn' then return h.swap and 'hud_btn_a' or 'hud_btn_b' end end "
+            "return orig(self, name, ...) end) end "
+      "end "
+    "end "
+    "H.pages = function() "
+      "local mm = managers.menu local m = mm and mm._menues and mm._menues.main local nodes = m and m._menu_nodes "
+      "local list = {} for _, node in ipairs(nodes or {}) do list[#list + 1] = node end "
+      "if m and type(m._side_gui) == 'table' then list[#list + 1] = m._side_gui end "
+      "return list, m "
+    "end "
+    "H.refresh_rows = function(ms, force) "
+      "for _, node in ipairs((H.pages())) do for _, b in ipairs(node._btns or {}) do local d = b._data local op = d and d.op_id "
+        "if op and (string.find(op, '^bcr_p_') or op == 'bcr_btnreset') and d.alternatives and b.set_choice then "
+          "for i, a in ipairs(d.alternatives) do if a.alt_id == ms[op] and (force or b._active_choice ~= i) then b:set_choice(i, 1) end end "
+        "end "
+      "end end "
+    "end "
+    "H.editing = function() "
+      "for _, node in ipairs((H.pages())) do for _, b in ipairs(node._btns or {}) do local op = b._data and b._data.op_id if op and string.find(op, '^bcr_') then return true end end end "
+      "return false "
+    "end "
+    "H.restart_notice = function(ms) "
+      "local pages, m = H.pages() local open = false "
+      "for _, node in ipairs(pages) do for _, b in ipairs(node._btns or {}) do if b._data and b._data.op_id == 'bcr_scale' then open = true end end end "
+      "if H.wasopen and not open and ms.bcr_pending == '1' and m then "
+        "local id = (m._controller and m._controller._id) or 1 "
+        "managers.menu:open_notice('notice', id, 'Render Scale, Window Size and VSync changes take effect after a restart. Restart now?', function() ms.bcr_restart = 'now' end) "
+      "end "
+      "H.wasopen = open "
+    "end ";
 static std::atomic<bool> g_pcInstalled{false};
 static std::atomic<int> g_pcState{0};     // 0 = last chunk was the seed, 1 = the poll
 static std::string bcr1_values_lua() {   // { display = 'window', ... } from the current settings
@@ -1278,19 +1401,23 @@ std::string settings_lua_chunk(uint64_t frame, unsigned& every) {
                "if type(ms) ~= 'table' then return 'waiting' end "
                "local v = " + bcr1_values_lua() + " "
                "for k, x in pairs(v) do ms['bcr_' .. k] = x end "
-               "ms.bcr_pending = nil ms.bcr_restart = 'no' "
-               "Global.bcr_last = v return 'installed'";
+               "ms.bcr_pending = nil ms.bcr_restart = 'no' ms.bcr_btnreset = 'no' "
+               + std::string(kBcr1Helpers) +
+               "Global.bcr_last = v Global.bcr_h.prev = nil Global.bcr_h.apply(v) Global.bcr_h.prompts(v) return 'installed'";
     }
     every = 4; g_pcState = 1;
     // Render Scale, Window Size and VSync need a restart: their change shows "Restart to Apply" (bundle_overlay.cpp) by setting bcr_pending; that
     // button's confirmed callback sets bcr_restart, which is cleared here before the restart so a saved copy can't restart the game again.
     return "local g = managers and managers.game local ms = g and rawget(g, '_menu_settings') local last = Global and Global.bcr_last "
-           "if type(ms) ~= 'table' or type(last) ~= 'table' then return 'reinstall' end "
+           "local h0 = Global.bcr_h "
+           "if type(ms) ~= 'table' or type(last) ~= 'table' or type(h0) ~= 'table' or type(h0.buttons) ~= 'function' then return 'reinstall' end "   // Global outlives a rebuild of the Lua state (level loads) but its functions do not: seed again
            "local out = {} local restartKeys = { scale = true, outres = true, vsync = true } "
+           "local h = Global.bcr_h local editing = h and h.editing and h.editing() "
            "for k, x in pairs(last) do local now = ms['bcr_' .. k] "
-             "if now == nil then ms['bcr_' .. k] = x elseif now ~= x then last[k] = now out[#out + 1] = k .. '=' .. tostring(now) "
+             "if now == nil or (now ~= x and not editing) then ms['bcr_' .. k] = x elseif now ~= x then last[k] = now out[#out + 1] = k .. '=' .. tostring(now) "
                "if restartKeys[k] then ms.bcr_pending = '1' end end end "
            "if ms.bcr_restart == 'now' then ms.bcr_restart = 'no' ms.bcr_pending = nil out[#out + 1] = 'restart=1' end "
+           "local h = Global.bcr_h if h then h.buttons(ms, last, out) h.restart_notice(ms) end "
            "if #out == 0 then return nil end return table.concat(out, ';')";
 }
 void settings_lua_result(const std::string& r) {
@@ -1310,6 +1437,14 @@ bool settings_tu1() {
         return values_()["update"] != "off";
     }();
     return kOn;
+}
+
+// Swing Controls (swing.cpp): the "swing" setting, read every time, so a change in the menu applies at once. BCR1_SWING=classic|bcr2 overrides it for tests.
+bool settings_swing_bcr2() {
+    static const char* kEnv = getenv("BCR1_SWING");
+    if (kEnv) return !strcmp(kEnv, "bcr2");
+    std::lock_guard<std::mutex> lk(lock_());
+    return values_()["swing"] == "bcr2";
 }
 
 // God mode (hooks.cpp applies it): the "god" setting, or BCR1_GODMODE for tests.
