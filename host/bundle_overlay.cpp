@@ -98,7 +98,7 @@ void add_pc_options(XNode& root) {
         n.kids.push_back(opt("Gamma", "bcr_gamma", { { "50%", "50" }, { "60%", "60" }, { "70%", "70" }, { "80%", "80" }, { "90%", "90" }, { "100%", "100" }, { "110%", "110" }, { "120%", "120" }, { "130%", "130" }, { "140%", "140" }, { "150%", "150" } }));
         n.kids.push_back(opt("Show FPS", "bcr_fps", { { "Off", "off" }, { "On", "on" } }));
         n.kids.push_back(opt("God Mode", "bcr_god", { { "Off", "off" }, { "On", "on" } }));
-        n.kids.push_back(opt("Swing Controls", "bcr_swing", { { "Classic", "classic" }, { "Rearmed 2", "bcr2" } }));
+        n.kids.push_back(opt("Swing Controls", "bcr_swing", { { "Classic", "classic" }, { "Rearmed 2 (beta)", "bcr2" } }));
         // "Restart to Apply: Later / Restart Now", for a change that needs a restart (Render Scale, Window Size, VSync: the poll in settings.cpp sets
         // bcr_pending). The game checks a row's active_check only when the page opens, so this row shows when the page is opened again; leaving the page
         // with a pending change also asks with the game's own Yes/No notice (the poll in settings.cpp). Choosing Restart Now restarts the host with the
