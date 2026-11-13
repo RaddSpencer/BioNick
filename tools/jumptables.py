@@ -61,6 +61,9 @@ def analyze(bc):
             sh = (w >> 11) & 31; src = st.get(rD)
             if src and src[0] == "ld": st[rA] = ("ld", src[1], src[2], src[3], src[4] + sh, src[5])
             elif src and src[0] == "idx": st[rA] = ("idx", src[1], src[2] << sh)
+            elif src and src[0] == "c" and sh in (1, 2, 3) and ((w >> 1) & 31) == 31 - sh:
+                # a shift of a register last set by li on one path (li r11,6 / b to the table): the register is still the switch index
+                st[rA] = ("idx", alias.get(rD, rD), 1 << sh)
             elif src and src[0] in ("c", "tgt"): st.pop(rA, None)
             elif sh == 0:  # a mask (e.g. clrlwi): the masked register is itself the switch index
                 st.pop(rA, None); alias.pop(rA, None)

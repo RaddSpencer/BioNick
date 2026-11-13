@@ -10941,3 +10941,31 @@ labels = [
     0x82834D1C,
     0x82834D1C,
 ]
+
+# Inline tables whose index register is set by li on one of the paths into the table (tools/jumptables.py missed them before
+# 2026-11-12). 82B8798C is in sub_82B878E8 (direction from two floats, called at the end of a boss fight): without it the
+# function was split into fragments and its last case jumped to 82B879E0, an address with no function.
+[[switch]]
+base = 0x82B4A4DC
+r = 11
+labels = [
+    0x82B4A4F8,
+    0x82B4A510,
+    0x82B4A5C4,
+    0x82B4A568,
+    0x82B4A5C4,
+    0x82B4A598,
+]
+
+[[switch]]
+base = 0x82B8798C
+r = 11
+labels = [
+    0x82B879AC,
+    0x82B879B4,
+    0x82B879BC,
+    0x82B879C4,
+    0x82B879CC,
+    0x82B879D4,
+    0x82B879E0,
+]

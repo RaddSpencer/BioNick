@@ -1,4 +1,4 @@
-"""Writes host\generated\import_table.inc and import_stubs.cpp from private\imports.txt (tools\xexinfo.py) and ppc\ppc_func_mapping.cpp. Run from C:\dev\bcr1."""
+r"""Writes host\generated\import_table.inc and import_stubs.cpp from private\imports.txt (tools\xexinfo.py) and ppc\ppc_func_mapping.cpp. Run from C:\dev\bcr1."""
 import re, urllib.request, os
 
 SRC = {
