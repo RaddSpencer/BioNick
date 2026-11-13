@@ -119,6 +119,7 @@ void add_pc_options(XNode& root) {
 // Other changes to the game's menus:
 //  - the main and pause menus lose Leaderboards and Achievements (nothing in this build can show them), and the main menu's "Return to Arcade" (the
 //    Xbox text of mm_quit_game) reads "Quit Game";
+//  - Help & Options loses How to Play (only a 3D pad with the default layout's labels);
 //  - the Controls page of each pad (ctrl_options) swaps the A/B/C preset rows for one row per action, choosing its button (op_ids "bcr_p_<action>";
 //    settings.cpp applies them to the game's controller layouts), and a "Reset Buttons" row.
 void edit_menus(XNode& root) {
@@ -130,6 +131,10 @@ void edit_menus(XNode& root) {
             n.kids.erase(std::remove_if(n.kids.begin(), n.kids.end(), [&](const XNode& k) {
                 const std::string id = attr(k, "loc_id"); return k.name == "MenuBtn" && (id == "mm_leaderboards" || id == "mm_achievements"); }), n.kids.end());
             for (auto& k : n.kids) for (auto& a : k.attrs) if (a.first == "loc_id" && a.second == "mm_quit_game") a.second = "Quit Game";
+        } else if (named(n, "helpoptions")) {
+            // How to Play is only the 3D Xbox pad (init_controller_gui) with the default layout's labels; the Controls page lists the actual buttons.
+            n.kids.erase(std::remove_if(n.kids.begin(), n.kids.end(), [&](const XNode& k) {
+                return k.name == "MenuBtn" && attr(k, "loc_id") == "mm_helpop_howto"; }), n.kids.end());
         } else if (named(n, "controllers_selection")) {
             // The Xbox pads' Controller 1-4 buttons also drew a picture of the pad (init_controller_gui) under the page: it would sit over the new rows,
             // and its labels show the default layout, so it is left out.

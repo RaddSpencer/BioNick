@@ -1357,6 +1357,18 @@ static const char* const kBcr1Helpers =
               "if name == 'confirm_btn' then return h.swap and 'hud_btn_b' or 'hud_btn_a' end if name == 'back_btn' then return h.swap and 'hud_btn_a' or 'hud_btn_b' end end "
             "return orig(self, name, ...) end) end "
       "end "
+      // X on a Challenge Rooms button opens an Xbox Live leaderboard (ChallangeBtn.update, 'leaderboard_pressed'); there is no Live, so it does nothing.
+      "local mn = managers.menu "
+      "if type(mn) == 'table' and rawget(mn, 'bcr_on') == nil and type(mn.open_notice) == 'function' then local orig = mn.open_notice rawset(mn, 'bcr_on', orig) "
+        "rawset(mn, 'open_notice', function(self, kind, ...) if kind == 'leaderboard' then return end return orig(self, kind, ...) end) end "
+      // The "X Leaderboards" line in a challenge room's info panel (ChallangeResultMenu.init) and the Leaderboards button after a challenge
+      // (ChallengeMenu.init_menu: Retry, Exit, Leaderboards) are both left out on WIN32, as in the PC release; those two calls see that platform.
+      "for _, p in ipairs({ { 'ChallangeResultMenu', 'init' }, { 'ChallengeMenu', 'init_menu' } }) do local cls = rawget(_G, p[1]) "
+        "if type(cls) == 'table' and type(rawget(cls, p[2])) == 'function' and not rawget(cls, 'bcr_w32_' .. p[2]) then local orig = cls[p[2]] rawset(cls, 'bcr_w32_' .. p[2], orig) "
+          "rawset(cls, p[2], function(...) local real = rawget(_G, 'SystemInfo') "
+            "local shim = setmetatable({ platform = function() return 'WIN32' end }, { __index = function(_, k) local v = real[k] if type(v) == 'function' then return function(_, ...) return v(real, ...) end end return v end }) "
+            "rawset(_G, 'SystemInfo', shim) local r = { orig(...) } rawset(_G, 'SystemInfo', real) return unpack(r) end) end "
+      "end "
     "end "
     "H.pages = function() "
       "local mm = managers.menu local m = mm and mm._menues and mm._menues.main local nodes = m and m._menu_nodes "
