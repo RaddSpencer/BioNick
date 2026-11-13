@@ -1383,6 +1383,28 @@ static const char* const kBcr1Helpers =
         "end "
       "end end "
     "end "
+    // The Controls rows show their button as its prompt picture (gpu.cpp draws it in the chosen set; the triggers have none and stay as text): the
+    // row's value text (_choice_text, in _parent_panel) is blanked and a bitmap put in its place. Option rows don't expand $btn_ tokens.
+    "H.icons = function(ms) "
+      "local m = managers.menu and managers.menu._menues and managers.menu._menues.main local side = m and type(m._side_gui) == 'table' and m._side_gui "
+      "if not side then return end "
+      "for _, b in ipairs(side._btns or {}) do local d = b._data local op = d and d.op_id "
+        "if op and string.find(op, '^bcr_p_') and b._choice_text and b._parent_panel then "
+          "if not rawget(b, 'bcr_sc') then local orig = b.set_choice rawset(b, 'bcr_sc', orig) rawset(b, 'set_choice', function(self, ...) local r = orig(self, ...) H.icon(self) return r end) end "
+          "H.icon(b) "
+        "end "
+      "end "
+    "end "
+    "H.icon = function(b) "
+      "local d = b._data local a = d and d.alternatives and b._active_choice and d.alternatives[b._active_choice] local hw = a and a.alt_id "
+      "local tex = hw and hw ~= 'lt' and hw ~= 'rt' and TEX[hw] "
+      "if not tex then local old = rawget(b, 'bcr_bmp') if old then b._parent_panel:remove(old) rawset(b, 'bcr_bmp', nil) rawset(b, 'bcr_tex', nil) end return end "
+      "if rawget(b, 'bcr_tex') == tex and rawget(b, 'bcr_bmp') then if b._choice_text:text() ~= '' then b._choice_text:set_text('') end return end "
+      "local old = rawget(b, 'bcr_bmp') if old then b._parent_panel:remove(old) end "
+      "local wide = (tex == 'lb' or tex == 'rb') and 2 or 1 "
+      "local bmp = b._parent_panel:bitmap({ x = b._choice_text:x() - 6.5 * (wide - 1), y = b._choice_text:y() + 1, width = 13 * wide, height = 13, texture = 'hud_btn_' .. tex, layer = 2 }) "
+      "rawset(b, 'bcr_bmp', bmp) rawset(b, 'bcr_tex', tex) b._choice_text:set_text('') "
+    "end "
     "H.editing = function() "
       "for _, node in ipairs((H.pages())) do for _, b in ipairs(node._btns or {}) do local op = b._data and b._data.op_id if op and string.find(op, '^bcr_') then return true end end end "
       "return false "
@@ -1429,7 +1451,7 @@ std::string settings_lua_chunk(uint64_t frame, unsigned& every) {
              "if now == nil or (now ~= x and not editing) then ms['bcr_' .. k] = x elseif now ~= x then last[k] = now out[#out + 1] = k .. '=' .. tostring(now) "
                "if restartKeys[k] then ms.bcr_pending = '1' end end end "
            "if ms.bcr_restart == 'now' then ms.bcr_restart = 'no' ms.bcr_pending = nil out[#out + 1] = 'restart=1' end "
-           "local h = Global.bcr_h if h then h.buttons(ms, last, out) h.restart_notice(ms) end "
+           "local h = Global.bcr_h if h then h.buttons(ms, last, out) h.restart_notice(ms) h.icons(ms) end "
            "if #out == 0 then return nil end return table.concat(out, ';')";
 }
 void settings_lua_result(const std::string& r) {
