@@ -1140,16 +1140,40 @@ static void RtlLeaveCriticalSection_(PPCContext& ctx, uint8_t*) { cs_mutex(ctx.r
 static void RtlTryEnterCriticalSection_(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = cs_mutex(ctx.r3.u32).try_lock() ? 1 : 0; }
 
 // ---- TLS ----
-static uint32_t g_tlsNext = 0;
-static thread_local uint32_t t_tls[64];
-static void KeTlsAlloc_(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = (g_tlsNext < 64) ? g_tlsNext++ : 0xFFFFFFFFu; }
-static void KeTlsFree_(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = 1; }
+// Slots are reused after KeTlsFree, and a freed slot reads 0 again on every thread, as on the console. PhysX takes a slot per scene
+// (its per-thread profiler) and frees it when the level unloads; with slots never given back, they ran out after a few dozen level loads,
+// KeTlsSetValue failed, and the scene step built a new profiler at each lookup and popped an empty scope stack (crash at guest
+// lr=82A69D54 reading 7Axxxxxx on a level load, late in a session). A slot's generation changes when it is freed, so a value a thread
+// stored for the slot's previous owner is not seen by the next one.
+static std::mutex g_tlsMu;
+static bool g_tlsUsed[64];
+static std::atomic<uint32_t> g_tlsGen[64];
+struct TlsCell { uint32_t gen, value; };
+static thread_local TlsCell t_tls[64];
+static void KeTlsAlloc_(PPCContext& ctx, uint8_t*) {
+    std::lock_guard<std::mutex> lk(g_tlsMu);
+    int n = 0; uint32_t got = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < 64; i++) { if (!g_tlsUsed[i] && got == 0xFFFFFFFFu) { g_tlsUsed[i] = true; g_tlsGen[i]++; got = i; } n += g_tlsUsed[i]; }
+    if (got == 0xFFFFFFFFu) fprintf(stderr, "[tls] KeTlsAlloc: all 64 slots in use (lr=%08X)\n", (uint32_t)ctx.lr);
+    else if (n > 32) fprintf(stderr, "[tls] KeTlsAlloc -> %u (%d of 64 in use, lr=%08X)\n", got, n, (uint32_t)ctx.lr);   // normal play: 8 (11 at boot, then 5 per level, freed at its end)
+    ctx.r3.u64 = got;
+}
+static void KeTlsFree_(PPCContext& ctx, uint8_t*) {
+    const uint32_t i = ctx.r3.u32;
+    std::lock_guard<std::mutex> lk(g_tlsMu);
+    if (i >= 64 || !g_tlsUsed[i]) { ctx.r3.u64 = 0; return; }
+    g_tlsUsed[i] = false; g_tlsGen[i]++;
+    ctx.r3.u64 = 1;
+}
 static void KeTlsSetValue_(PPCContext& ctx, uint8_t*) {
     uint32_t i = ctx.r3.u32;
     if (i >= 64) { ctx.r3.u64 = 0; return; }
-    t_tls[i] = ctx.r4.u32; ctx.r3.u64 = 1;
+    t_tls[i] = { g_tlsGen[i].load(std::memory_order_relaxed), ctx.r4.u32 }; ctx.r3.u64 = 1;
 }
-static void KeTlsGetValue_(PPCContext& ctx, uint8_t*) { uint32_t i = ctx.r3.u32; ctx.r3.u64 = (i < 64) ? t_tls[i] : 0; }
+static void KeTlsGetValue_(PPCContext& ctx, uint8_t*) {
+    uint32_t i = ctx.r3.u32;
+    ctx.r3.u64 = (i < 64 && t_tls[i].gen == g_tlsGen[i].load(std::memory_order_relaxed)) ? t_tls[i].value : 0;
+}
 
 // ---- trivial ----
 static void KeGetCurrentProcessType_(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = 1; }
