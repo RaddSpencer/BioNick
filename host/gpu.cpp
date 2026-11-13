@@ -3578,15 +3578,30 @@ static void do_swap(uint32_t front) {
         // Every Present then blocks, so after 30 of those in a row, leave one frame out to empty the queue.
         static int blocked = 0;
         static const bool kNoDrain = getenv("BCR1_NODRAIN") != nullptr;
+        // Debug (2026-11-12, frame pacing): the last 80 frames' timing, printed at the first 8 drains. Per frame: tick after the refresh
+        // (WaitForVBlank return), Present after the tick, how long Present took, all in ms; "D" marks a drained frame.
+        struct PaceRec { float tickAfterVbl, presAfterTick, presMs; bool drained; };
+        static PaceRec pace[80]; static int paceN = 0;
+        extern long long gpu_last_vblank_qpc();
+        const long long tq = g_lastTickQpc.load(), vq = gpu_last_vblank_qpc();
+        PaceRec& pr = pace[paceN++ % 80];
+        pr.tickAfterVbl = (float)((tq - vq) * g_perfTicksToMs); pr.presAfterTick = (float)((presented.QuadPart - tq) * g_perfTicksToMs); pr.presMs = 0; pr.drained = false;
         if (interval == 1 && blocked >= 30 && !kNoDrain) {
             static uint64_t nDrain = 0;
             if (nDrain++ < 40) fprintf(stderr, "[disp] frame=%llu queue backed up, left one frame out (#%llu)\n", (unsigned long long)g_frame, (unsigned long long)nDrain);
+            pr.drained = true;
+            if (nDrain <= 8) {
+                std::string s;
+                for (int k = 0; k < 80; k++) { const PaceRec& q = pace[(paceN + k) % 80]; char b[48]; snprintf(b, sizeof b, " %.1f/%.1f/%.1f%s", q.tickAfterVbl, q.presAfterTick, q.presMs, q.drained ? "D" : ""); s += b; }
+                fprintf(stderr, "[pacelog] frame=%llu tick-after-refresh/present-after-tick/present-ms:%s\n", (unsigned long long)g_frame, s.c_str());
+            }
             blocked = 0;
             hr = S_OK;
         } else {
             PerfScope perfPresent(g_tPresent); hr = g_swap->Present(interval, 0);
             LARGE_INTEGER done; QueryPerformanceCounter(&done);
             blocked = (double)(done.QuadPart - presented.QuadPart) * g_perfTicksToMs > 1.0 ? blocked + 1 : 0;
+            pr.presMs = (float)((done.QuadPart - presented.QuadPart) * g_perfTicksToMs);
         }
         }
     }

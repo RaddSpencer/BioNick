@@ -718,6 +718,8 @@ static void gpu_exec(uint8_t* base, const uint32_t* p, uint32_t n, int depth) {
 // A 59.94 Hz display and a 60 Hz clock drift apart, which discards a frame about every 17 s and moves the latency through a full frame.
 // Follows every Nth refresh when the rate is within 1 Hz of 60 x N; any other rate keeps the clock. BCR1_NOVBLANKSYNC turns this off.
 static std::atomic<int> g_vblankDiv{0};
+static std::atomic<long long> g_lastVblankQpc{0};
+long long gpu_last_vblank_qpc() { return g_lastVblankQpc.load(); }   // when WaitForVBlank last returned, for the [pacelog] lines in gpu.cpp
 static HANDLE g_vblankEv = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 static void vblank_thread() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
@@ -726,6 +728,7 @@ static void vblank_thread() {
     for (;;) {
         if (!gpu_wait_vblank()) { g_vblankDiv = 0; prev.QuadPart = 0; cnt = 0; sum = 0; Sleep(50); continue; }
         LARGE_INTEGER now; QueryPerformanceCounter(&now);
+        g_lastVblankQpc = now.QuadPart;
         if (prev.QuadPart) { sum += (double)(now.QuadPart - prev.QuadPart) / (double)f.QuadPart; cnt++; }
         prev = now;
         if (cnt == 64) {                                      // re-measured about once a second, so moving the window between displays works
@@ -745,9 +748,13 @@ static void vblank_thread() {
         if (d && (++nv % d) == 0) {
             // Ticking right on the refresh lands Present on the display's deadline, and frames get discarded. Measured at 59.95 Hz, in level 2:
             // +0 ms discards 23% of frames; +3 and +6 ms discard none, 38.7 ms Present to scanout; +9 ms 23.3 ms; +12 ms 20.2 ms.
-            // 60% of a refresh is close to the best latency and leaves room before the deadline. BCR1_VBLANKDELAY=ms overrides it.
+            // 60% of a refresh was too late in a window (2026-11-12, [pacelog] lines in gpu.cpp): the compositor wants a frame about 5 ms before the
+            // refresh, and the game's frames reach Present 0-2 ms after the tick, so at +10 ms any frame on the slow side missed it. The display
+            // then fell a refresh behind, every Present blocked to the next refresh, and the drain dropped a frame every 30-60 frames: a steady
+            // hitch in heavier areas (borderless, with a later deadline, was clean). 30% puts Present about 10 ms before the refresh, for about
+            // 5 ms more latency than 60%. BCR1_VBLANKDELAY=ms overrides it.
             static const double kDelayMs = getenv("BCR1_VBLANKDELAY") ? atof(getenv("BCR1_VBLANKDELAY")) : -1.0;
-            double delayMs = kDelayMs >= 0 ? kDelayMs : 0.6 * lastPeriodMs;
+            double delayMs = kDelayMs >= 0 ? kDelayMs : 0.3 * lastPeriodMs;
             if (delayMs > 0) {
                 LONGLONG until = now.QuadPart + (LONGLONG)(delayMs * (double)f.QuadPart / 1000.0);
                 LARGE_INTEGER t;
@@ -802,8 +809,8 @@ static void vsync_thread(uint8_t* base) {
                 if (next < now) { start = now; k = 1; next = start + std::chrono::nanoseconds(1000000000ll / 60); }   // after a stall, start over
                 gpu_note_tick_late((int)std::chrono::duration_cast<std::chrono::microseconds>(now - lastDue).count());
                 lastDue = next;
-                gpu_note_tick();
             }
+            gpu_note_tick();                                  // the VRR hold and the [pacelog] lines measure from it
             if (next < now) next = now + kTick;
             ctx.r1.u32  = STK + STKSZ - 0x100;
             ctx.r13.u32 = PCR;
