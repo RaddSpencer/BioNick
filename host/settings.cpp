@@ -55,6 +55,7 @@ const Def kDefs[] = {
     { "swapconfirm", "off", { "off", "on", nullptr },                          nullptr },
     { "update",  "on",      { "on", "off", nullptr },                          nullptr },             // on: Title Update #1 behaviour (tu1.cpp), read at start
     { "swing",   "classic", { "classic", "bcr2", nullptr },                    nullptr },             // bcr2: hanging and swinging controls as in Rearmed 2 (swing.cpp), applied at once
+    { "language", "auto",   { "auto", "english", "french", "german", "spanish", "italian", "japanese", nullptr }, nullptr },   // the game's text language (read at start); auto follows Windows
     // Which physical input triggers each action. The defaults are the game's own layout.
     { "b_jump",      "a",     { BCR_SOURCES, nullptr }, nullptr },
     { "b_arm",       "b",     { BCR_SOURCES, nullptr }, nullptr },
@@ -131,6 +132,7 @@ void save_ini() {
         fprintf(f, "# update: on plays like the game's Title Update #1 (reworked Easy and Medium, and its fixes), off like the original release.\n");
         fprintf(f, "# swapconfirm: on makes the right face button (Xbox B) confirm and the bottom one (Xbox A) cancel in the menus.\n");
         fprintf(f, "# swing: classic, or bcr2 for Rearmed 2's controls while hanging and swinging (up reels in, down lets the arm out, the arm button lets go).\n");
+        fprintf(f, "# language: auto (your Windows display language if the game has it, else English), english, french, german, spanish, italian or japanese. Read at start.\n");
         fprintf(f, "# p_*: the pad button for each action (fire, arm, grenade, block, next, prev, inventory): a b x y lb rb lt rt back.\n");
         fprintf(f, "# b_*: the pad input that triggers each action: a b x y lb rb lt rt l3 r3.  k_*: its key or mouse button (key_a, key_space, key_lshift, mouse_left, mouse_wheel_up, ...).\n");
         for (const Def& d : kDefs) fprintf(f, "%s=%s\n", d.key, values_()[d.key].c_str());
@@ -1043,6 +1045,35 @@ void settings_apply_to_env() {
 
 int settings_button_set() { std::lock_guard<std::mutex> lk(lock_()); return button_set_from_name(values_()["buttons"]); }
 
+// The console language the game is told (XGetLanguage): the "language" setting, or with "auto" the Windows display language when the game has it.
+// Xbox 360 values: 1 English, 2 Japanese, 3 German, 4 French, 5 Spanish, 6 Italian. What actually picks BCR1's text is the language in context.xmb, which
+// bundle_overlay.cpp sets from settings_language_name. The bundle also holds Polish and Russian text, but the engine's own language list (English,
+// Japanese, German, French, Spanish, Italian, Korean, Chinese, Portuguese) has neither, and it shows English for them, so they aren't offered.
+uint32_t settings_xlanguage() {
+    const std::string v = settings_language_name();
+    static const struct { const char* name; uint32_t code; } kCodes[] = {
+        { "english", 1 }, { "japanese", 2 }, { "german", 3 }, { "french", 4 }, { "spanish", 5 }, { "italian", 6 } };
+    for (const auto& c : kCodes) if (v == c.name) return c.code;
+    return 1;
+}
+
+// The language as the engine names it (its text folders are local/<name>/): the setting, or with auto the Windows display language if the game has it.
+std::string settings_language_name() {
+    std::lock_guard<std::mutex> lk(lock_());
+    std::string v = values_()["language"];
+    if (v.empty() || v == "auto") {
+        switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+            case LANG_FRENCH: v = "french"; break;
+            case LANG_GERMAN: v = "german"; break;
+            case LANG_SPANISH: v = "spanish"; break;
+            case LANG_ITALIAN: v = "italian"; break;
+            case LANG_JAPANESE: v = "japanese"; break;
+            default: v = "english"; break;
+        }
+    }
+    return v;
+}
+
 std::string settings_install_lua() {
     std::lock_guard<std::mutex> lk(lock_());
     std::string init = "{ ";
@@ -1275,7 +1306,7 @@ void settings_apply_from_lua(const std::string& changes) {
 // The game keeps option values as strings in managers.game._menu_settings. This seeds them from bcr1.ini once the game manager exists, then polls
 // them every 4 frames and hands back what changed as "key=value;key=value" for settings_apply_from_lua. Runs on the game's Lua thread (hooks.cpp).
 // BCR1_NOPCMENU turns it off (and leaves mainmenu.xmb as it is).
-static const char* const kBcr1Keys[] = { "display", "scale", "outres", "vsync", "filter", "aa", "gamma", "fps", "god", "swing",
+static const char* const kBcr1Keys[] = { "display", "scale", "outres", "vsync", "filter", "aa", "gamma", "fps", "god", "swing", "language",
                                          "p_fire", "p_arm", "p_grenade", "p_block", "p_next", "p_prev", "p_inventory", "buttons", "swapconfirm" };
 // bcr1.ini is the authority: the game also keeps these values in its profile save, and a profile load would put old ones back. So a value that
 // differs from the last one is taken as a change only while one of the pages holding these options is open (H.editing); otherwise it is put back.
@@ -1414,7 +1445,7 @@ static const char* const kBcr1Helpers =
       "for _, node in ipairs(pages) do for _, b in ipairs(node._btns or {}) do if b._data and b._data.op_id == 'bcr_scale' then open = true end end end "
       "if H.wasopen and not open and ms.bcr_pending == '1' and m then "
         "local id = (m._controller and m._controller._id) or 1 "
-        "managers.menu:open_notice('notice', id, 'Render Scale, Window Size and VSync changes take effect after a restart. Restart now?', function() ms.bcr_restart = 'now' end) "
+        "managers.menu:open_notice('notice', id, 'Render Scale, Window Size, VSync and Language changes take effect after a restart. Restart now?', function() ms.bcr_restart = 'now' end) "
       "end "
       "H.wasopen = open "
     "end ";
@@ -1445,7 +1476,7 @@ std::string settings_lua_chunk(uint64_t frame, unsigned& every) {
     return "local g = managers and managers.game local ms = g and rawget(g, '_menu_settings') local last = Global and Global.bcr_last "
            "local h0 = Global.bcr_h "
            "if type(ms) ~= 'table' or type(last) ~= 'table' or type(h0) ~= 'table' or type(h0.buttons) ~= 'function' then return 'reinstall' end "   // Global outlives a rebuild of the Lua state (level loads) but its functions do not: seed again
-           "local out = {} local restartKeys = { scale = true, outres = true, vsync = true } "
+           "local out = {} local restartKeys = { scale = true, outres = true, vsync = true, language = true } "
            "local h = Global.bcr_h local editing = h and h.editing and h.editing() "
            "for k, x in pairs(last) do local now = ms['bcr_' .. k] "
              "if now == nil or (now ~= x and not editing) then ms['bcr_' .. k] = x elseif now ~= x then last[k] = now out[#out + 1] = k .. '=' .. tostring(now) "

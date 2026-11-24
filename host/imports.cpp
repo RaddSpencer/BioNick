@@ -1552,7 +1552,7 @@ static void NtQueryDirectoryFile_(PPCContext& ctx, uint8_t* base) {
     uint32_t nameLen = (uint32_t)strlen(fd.cFileName);
     if (len < 0x40 + nameLen) { set_iosb(base, iosb, 0x80000005, 0); ctx.r3.u64 = 0x80000005; return; }  // BUFFER_OVERFLOW
     auto ft = [](const FILETIME& f) { return (uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
-    uint64_t size = (uint64_t(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+    uint64_t size = overlay_size(pit->second + "\\" + fd.cFileName, (uint64_t(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow);   // bundle_overlay.cpp: patched files report their served size
     wr32(base, info + 0x00, 0);                        // next entry offset (one entry per call)
     wr32(base, info + 0x04, 0);
     wr64(base, info + 0x08, ft(fd.ftCreationTime));
@@ -1738,7 +1738,7 @@ static void NtWaitForMultipleObjectsEx_(PPCContext& ctx, uint8_t* base) {
 static void ExGetXConfigSetting_(PPCContext& ctx, uint8_t* base) {
     uint32_t cat = ctx.r3.u32, setting = ctx.r4.u32, buf = ctx.r5.u32, bufSize = ctx.r6.u32, reqP = ctx.r7.u32;
     uint32_t value = 0, size = 4;
-    if (cat == 3 && setting == 9) value = 1;                 // user language: English
+    if (cat == 3 && setting == 9) value = settings_xlanguage();   // user language: the Language setting (settings.cpp)
     else fprintf(stderr, "[xconfig] category %u setting %u -> returning 0\n", cat, setting);
     if (reqP) wr32(base, reqP, size);
     if (bufSize < size) { ctx.r3.u64 = 0xC0000023; return; } // STATUS_BUFFER_TOO_SMALL
@@ -2702,7 +2702,7 @@ static void XamAlloc_(PPCContext& ctx, uint8_t* base) {                // (flags
     if (ctx.r5.u32) wr32(base, ctx.r5.u32, c.r3.u32);
     ctx.r3.u64 = c.r3.u32 ? 0 : 0x8007000E;
 }
-static void Const1_(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = 1; }   // XGetLanguage: English
+static void XGetLanguage_(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = settings_xlanguage(); }   // the Language setting (settings.cpp); BCR1 reads its text language here
 static void XGetAVPack_(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = 6; }   // HDMI
 static void XeCryptSha_(PPCContext& ctx, uint8_t* base) {               // (in1, len1, in2, len2, in3, len3, digest*, digest size)
     BCRYPT_ALG_HANDLE alg; BCRYPT_HASH_HANDLE h;
@@ -2822,7 +2822,7 @@ void register_all_imports() {
     register_by_name("XamShowDirtyDiscErrorUI",            XamShowDirtyDiscErrorUI_);
     register_by_name("XamAlloc",                           XamAlloc_);
     register_by_name("XamFree",                            ReturnZero_);
-    register_by_name("XGetLanguage",                       Const1_);
+    register_by_name("XGetLanguage",                       XGetLanguage_);
     register_by_name("XGetAVPack",                         XGetAVPack_);
     register_by_name("XeCryptSha",                         XeCryptSha_);
     register_by_name("RtlTimeToTimeFields",                RtlTimeToTimeFields_);

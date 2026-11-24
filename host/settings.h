@@ -28,3 +28,5 @@ void settings_lua_result(const std::string& r);
 bool settings_god_mode();
 bool settings_tu1();        // Title Update #1 behaviour on (tu1.cpp)
 bool settings_swing_bcr2(); // Swing Controls set to Rearmed 2 (swing.cpp)
+uint32_t settings_xlanguage(); // Xbox 360 console language for XGetLanguage: the Language setting, or with auto the Windows language if the game has it, else English
+std::string settings_language_name(); // the same language as the engine names it ("english", "french", ...): its text folders are local/<name>/

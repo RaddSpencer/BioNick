@@ -10,6 +10,7 @@
 // Binary XML (.xmb): "XML\x01", u32 string count, NUL-terminated strings, then u32 words for one node tree:
 //   {1, name, attribute count, (name, value) x count, child count, children}, then a 0 word. Names and values index the strings.
 #include "bundle_overlay.h"
+#include "settings.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
@@ -99,6 +100,8 @@ void add_pc_options(XNode& root) {
         n.kids.push_back(opt("Show FPS", "bcr_fps", { { "Off", "off" }, { "On", "on" } }));
         n.kids.push_back(opt("God Mode", "bcr_god", { { "Off", "off" }, { "On", "on" } }));
         n.kids.push_back(opt("Swing Controls", "bcr_swing", { { "Classic", "classic" }, { "Rearmed 2 (beta)", "bcr2" } }));
+        n.kids.push_back(opt("Language (restart)", "bcr_language", { { "Auto (Windows)", "auto" }, { "English", "english" }, { "French", "french" }, { "German", "german" },
+                                                                     { "Spanish", "spanish" }, { "Italian", "italian" }, { "Japanese", "japanese" } }));
         // "Restart to Apply: Later / Restart Now", for a change that needs a restart (Render Scale, Window Size, VSync: the poll in settings.cpp sets
         // bcr_pending). The game checks a row's active_check only when the page opens, so this row shows when the page is opened again; leaving the page
         // with a pending change also asks with the game's own Yes/No notice (the poll in settings.cpp). Choosing Restart Now restarts the host with the
@@ -238,13 +241,55 @@ bool is_bundle(const std::string& path) {
     return g_ready && l == g_pathLower;
 }
 
+// ---- the engine's start-up settings, context.xmb (a loose file beside the bundles) ----
+// Its core node holds language="english", which picks the text folder (local/<language>/) for the whole game; the console language calls don't.
+// The Language setting (settings.cpp) is served by giving the game a copy of the file with that value changed.
+std::mutex g_ctxLock;
+bool g_ctxTried = false, g_ctxReady = false;
+std::string g_ctxPathLower;
+std::vector<uint8_t> g_ctx;
+
+bool is_context(const std::string& path) {
+    const std::string l = lower(path);
+    if (l.size() < 12 || l.compare(l.size() - 12, 12, "\\context.xmb") != 0) return false;
+    std::lock_guard<std::mutex> g(g_ctxLock);
+    if (!g_ctxTried) {
+        g_ctxTried = true;
+        const std::string lang = settings_language_name();
+        FILE* f = fopen(path.c_str(), "rb");
+        if (!f) return false;
+        std::vector<uint8_t> orig;
+        uint8_t b[4096]; size_t n;
+        while ((n = fread(b, 1, sizeof b, f)) > 0) orig.insert(orig.end(), b, b + n);
+        fclose(f);
+        XNode root;
+        if (!xmb_read(orig, root)) { fprintf(stderr, "[overlay] could not parse %s\n", path.c_str()); return false; }
+        int changed = 0;
+        std::function<void(XNode&)> walk = [&](XNode& x) {
+            for (auto& a : x.attrs) if (a.first == "language" && a.second != lang) { a.second = lang; changed++; }
+            for (auto& k : x.kids) walk(k);
+        };
+        walk(root);
+        if (changed) { g_ctx = xmb_write(root); g_ctxPathLower = l; g_ctxReady = true; }
+        fprintf(stderr, "[overlay] context.xmb: language %s%s\n", lang.c_str(), changed ? " (served patched)" : " (as on disk)");
+    }
+    return g_ctxReady && l == g_ctxPathLower;
+}
+
 }  // namespace
 
 uint64_t overlay_size(const std::string& path, uint64_t realSize) {
+    if (is_context(path)) return g_ctx.size();
     return is_bundle(path) ? g_end : realSize;
 }
 
 uint32_t overlay_read(const std::string& path, uint64_t pos, uint8_t* dst, uint32_t len, uint32_t got) {
+    if (is_context(path)) {   // the whole file comes from the patched copy
+        if (pos >= g_ctx.size()) return 0;
+        const uint32_t n = (uint32_t)std::min<uint64_t>(len, g_ctx.size() - pos);
+        memcpy(dst, &g_ctx[(size_t)pos], n);
+        return n;
+    }
     if (!is_bundle(path)) return got;
     // the directory, patched
     const uint64_t dirStart = 16, dirEnd = 16 + g_dirPatch.size();
