@@ -1,9 +1,9 @@
 @echo off
 rem Builds the release folder release\BioNick and release\BioNick-<version>.zip from host\build_release (run host\build_release.cmd first).
-rem Usage: tools\make_release.cmd [version]   (default 0.1)
+rem Usage: tools\make_release.cmd [version]   (default 1.0)
 setlocal
 set VER=%~1
-if "%VER%"=="" set VER=0.1
+if "%VER%"=="" set VER=1.0
 set ROOT=%~dp0..
 set OUT=%ROOT%\release\BioNick
 set BIN=%ROOT%\host\build_release
@@ -14,15 +14,17 @@ copy /y "%BIN%\bcr1.exe" "%OUT%\" >nul
 copy /y "%BIN%\avcodec-*.dll" "%OUT%\" >nul
 copy /y "%BIN%\avutil-*.dll" "%OUT%\" >nul
 copy /y "%BIN%\swresample-*.dll" "%OUT%\" >nul
-copy /y "%BIN%\SDL3.dll" "%OUT%\" >nul
-copy /y "%ROOT%\thirdparty\sdl\LICENSE.txt" "%OUT%\SDL3-LICENSE.txt" >nul
 copy /y "%ROOT%\thirdparty\ffmpeg\LICENSE.txt" "%OUT%\FFMPEG-LICENSE.txt" >nul
 copy /y "%ROOT%\README.md" "%OUT%\" >nul
+copy /y "%ROOT%\RELEASE_NOTES.md" "%OUT%\" >nul
+mkdir "%OUT%\docs\images"
+copy /y "%ROOT%\docs\images\bio-nick-logo.png" "%OUT%\docs\images\" >nul
 rem The shader manifest recorded by play sessions (--log): beside the development exe, or in host\
 if exist "%ROOT%\host\build\shader_manifest.txt" ( copy /y "%ROOT%\host\build\shader_manifest.txt" "%OUT%\" >nul ) else if exist "%ROOT%\host\shader_manifest.txt" copy /y "%ROOT%\host\shader_manifest.txt" "%OUT%\" >nul
-rem assets\ marks the release layout (data files beside the exe); the gamma sample picture is the only asset used so far
-copy /y "%ROOT%\host\assets\gamma.png" "%OUT%\assets\" >nul
-if exist "%ROOT%\release\BioNick-%VER%.zip" del "%ROOT%\release\BioNick-%VER%.zip"
-powershell -NoProfile -Command "Compress-Archive -Path '%OUT%' -DestinationPath '%ROOT%\release\BioNick-%VER%.zip'"
+rem assets\ marks the release layout (data files beside the exe): the gamma sample picture, the button label and key icon sets, the shader
+rem progress digits and the save warning screen
+xcopy /e /i /y /q "%ROOT%\host\assets" "%OUT%\assets" >nul
+powershell -NoProfile -File "%~dp0zip_release.ps1" -Folder "%OUT%" -Zip "%ROOT%\release\BioNick-%VER%.zip"
+if errorlevel 1 ( echo zipping failed & exit /b 1 )
 echo Release: %ROOT%\release\BioNick-%VER%.zip
 endlocal

@@ -1,0 +1,54 @@
+<p align="center"><img src="docs/images/bio-nick-logo.png" alt="Bio Nick" width="420"></p>
+
+# Bio Nick release notes
+
+## 1.0
+
+The first full release of Bio Nick, a native Windows port of *Bionic Commando Rearmed* (Xbox 360 XBLA). You supply your own copy of the game file; the README explains how.
+
+### The game
+
+- The game runs natively on Windows, with saving and loading.
+- Direct3D 11 renderer, with internal resolution up to 4x (2880p), a separate window size, texture filtering up to 16x anisotropic, FXAA and a gamma setting.
+- 60 fps with VSync, or variable-refresh pacing with VSync off.
+- Full sound and music, including the game's XMA audio.
+- Six languages: English, French, German, Spanish, Italian and Japanese (Help & Options > Settings > Language).
+
+### Title Update #1, built in
+
+The port plays like the game's official Title Update #1 without needing the update file:
+- **Easy and Medium:**
+  - Unlimited lives.
+  - Hazards put you back on solid ground instead of costing a life.
+  - The arm can be let out while hanging or swinging.
+  - Wall hits turn your swing around.
+  - Destructible cave walls are swapped for the static versions the update uses.
+  - The last part of the final level is skipped.
+- **Every difficulty:** the update's music, challenge room, hazard and text fixes.
+
+Set `update=off` in `bcr1.ini` to play the original release instead.
+
+### Controls
+
+- **Controllers:** up to four, each the next player as it connects.
+  - Xbox-style controllers, with rumble.
+  - PlayStation and Switch controllers, arcade sticks and USB adapters, through DirectInput. No extra files are needed.
+- **Controls page:** a button for each action, button pictures in Xbox, PlayStation or Switch style, Swap Confirm & Cancel, and Reset Buttons.
+- **Keyboard and mouse** stand-ins for every pad button.
+- **Swing Controls:** Classic, or *Rearmed 2 (beta)* for Rearmed 2's hang-and-swing controls.
+
+### Other options
+
+- **God Mode**, for exploring or practice.
+- **Settings in-game:** everything is set from Help & Options and saved to `bcr1.ini`.
+- **Menus:** Xbox Live entries (Leaderboards, Achievements) are hidden. The Database leaves out the trailer, the website link and the BC Retro Outfit entry.
+
+### Known issues
+
+- Online play (Xbox Live) is not available.
+- Local co-op and local multiplayer have had little testing so far.
+- *Rearmed 2 (beta)* swing controls are still being refined.
+
+### Download
+
+`BioNick-1.0.zip`: unzip anywhere and run `bcr1.exe`.

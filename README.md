@@ -1,6 +1,10 @@
 # Bio Nick
 
+<p align="center"><img src="docs/images/bio-nick-logo.png" alt="Bio Nick" width="520"></p>
+
 Bio Nick is a native Windows port of *Bionic Commando Rearmed* (Xbox 360 XBLA). The game's Xbox 360 code is statically recompiled to x64 Windows code and runs on a Direct3D 11 renderer, with the original game's assets, which you supply yourself. It shares its runtime with Bio Nick 2, the port of *Bionic Commando Rearmed 2*.
+
+What's in each release is listed in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 ## Requirements
 
@@ -13,7 +17,7 @@ Bio Nick is a native Windows port of *Bionic Commando Rearmed* (Xbox 360 XBLA). 
   | SHA-1 | `cee12468a01604ed6b7a38dc8940270e26d0a91c` |
   | MD5 | `bd927e68c8ca611c4c922d132d2c1074` |
 
-- A controller is recommended. Up to four can be used: Xbox-style (XInput) pads, and through SDL3 most others (PlayStation, Switch, USB adapters for older pads). Each pad becomes the next player as it connects. Keyboard input works as stand-in pad buttons for player 1 (see *Keys*).
+- A controller is recommended; keyboard and mouse also work (see *Keys*).
 
 ## First run
 
@@ -25,12 +29,20 @@ Run `bcr1.exe`. If the game has not been unpacked yet, you will be asked to brow
 |---|---|
 | `game\` | The unpacked game (`basefile.bin`, `extracted_out\`) |
 | `saves\` | Your save data |
-| `bcr1.ini` | Settings, written by the in-game menu |
+| `bcr1.ini` | Settings, written by the in-game menus |
 | `shadercache\` | Compiled shaders |
 | `screenshots\` | F12 screenshots (PNG) |
 | `_debug_logs\`, `_debug_capture\` | Only with `--log` |
 
-Keep `assets\`, `shader_manifest.txt`, `SDL3.dll` and the three FFmpeg DLLs (`avcodec-62.dll`, `avutil-60.dll`, `swresample-6.dll`) beside the exe.
+Keep `assets\`, `shader_manifest.txt` and the three FFmpeg DLLs (`avcodec-62.dll`, `avutil-60.dll`, `swresample-6.dll`) beside the exe.
+
+## Controllers
+
+- **Up to four controllers.** Each one becomes the next player as it connects, and keeps that player until it is unplugged.
+- **Xbox-style (XInput) controllers** work as on the console, with rumble.
+- **Other controllers** (PlayStation, Switch, arcade sticks, USB adapters for older pads) work through DirectInput, which is part of Windows. There's no rumble on these. Their buttons are read by position: bottom face button A, right B, left X, top Y, then the shoulders, triggers, Back/Start and stick clicks. The d-pad (hat) and both sticks work too.
+- **Players:** Xbox-style controllers come first, then the others in the order they were connected.
+- **One controller showing as two:** tools that make a virtual Xbox controller from a PlayStation controller (Steam Input, DS4Windows) leave the real one visible too. Hide it (for example with HidHide) or turn the tool off.
 
 ## Keys
 
@@ -42,9 +54,50 @@ Keep `assets\`, `shader_manifest.txt`, `SDL3.dll` and the three FFmpeg DLLs (`av
 
 Keyboard stand-ins for pad buttons: `Right Shift` A, `Space` B, `Numpad 0` X, `E` Y, `Page Down` / `Page Up` RB / LB, `Delete` LT, `Numpad 1` RT, `End` right stick click. In menus: arrow keys or W/A/S/D, Enter to confirm, Esc or Backspace to go back. The keys can be changed in `bcr1.ini` (`k_` entries).
 
-## In-game options (Help & Options > Settings)
+## In-game options
 
-Below the game's own sound settings: Display (window or borderless), Render Scale, Window Size, VSync, Filtering, Antialiasing, Gamma, Show FPS and God Mode. Render Scale, Window Size and VSync need a restart: after changing one, a "Restart Now" row appears at the bottom of the page, and choosing Yes restarts the game. God Mode makes the player ignore damage, returns them to solid ground after a fall instead of dying, and keeps lives from running out (not in versus matches). Achievements and Leaderboards are not available in this port.
+**Help & Options > Settings**, below the game's own sound settings:
+
+| Option | What it does |
+|---|---|
+| Display | Window or borderless |
+| Render Scale (restart) | The game's internal resolution: Auto, or 1x to 4x of 720p |
+| Window Size (restart) | The size of the picture on screen: Auto, 720p, 1080p, 1440p or 2160p |
+| VSync (restart) | On, or Off for variable-refresh displays |
+| Filtering | Texture filtering: game default, bilinear, trilinear or anisotropic 2x to 16x |
+| Antialiasing | Off, FXAA or FXAA High |
+| Gamma | 50% to 150% |
+| Show FPS | The frame rate in the top-right corner |
+| God Mode | The player ignores damage, comes back on solid ground after a fall, and never runs out of lives (not in versus matches) |
+| Swing Controls | Classic, or *Rearmed 2 (beta)* for Rearmed 2's controls while hanging and swinging: up reels in, down lets the arm out, the arm button lets go |
+| Language (restart) | Auto (Windows), English, French, German, Spanish, Italian or Japanese. *Auto* uses your Windows display language if the game has it, and English otherwise |
+
+Options marked *restart* take effect after a restart. When you leave the page after changing one, the game offers to restart, and a *Restart to Apply* row appears on the page.
+
+**Help & Options > Controls** (for each controller): the button for each action (Fire, Bionic Arm, Grenade, Block, Next and Previous Weapon, Inventory), Button Labels (Xbox, PlayStation or Switch button pictures), Swap Confirm & Cancel, and Reset Buttons.
+
+Leaderboards, Achievements and other Xbox Live features aren't available in this port, and their menu entries are hidden. The Database leaves out the trailer, the website link and the BC Retro Outfit entry.
+
+## Title Update #1
+
+The port plays like the game's official Title Update #1 (version 1.1.0) without needing the update file. Its changes are reproduced in the port's own code:
+
+- **Easy and Medium:**
+  - Lives never run out.
+  - A fall, spikes or other hazards put you back on the last solid ground with your health, briefly invincible.
+  - The bionic arm can be let out with the Block button while hanging or swinging.
+  - Swinging into a wall turns you around instead of knocking you off.
+  - Destructible cave walls are swapped for the static versions the update uses, when the level loads.
+  - The last part of the final level is skipped.
+  - Each difficulty button describes its difficulty.
+- **Every difficulty:**
+  - Helicopter boss and ending music fixes.
+  - Challenge room terminals open reliably.
+  - Electric plates keep their starting state.
+  - Vertical electric beams push you back the way you came.
+  - A few text fixes (Polish button prompts, German menu).
+
+Set `update=off` in `bcr1.ini` for the original release's behaviour.
 
 ## Command line
 
@@ -63,6 +116,8 @@ bcr1.exe [--log] <basefile.bin> <game content folder>
 
 ### `bcr1.ini`
 
+Normally edited through the in-game menus; you can also edit it by hand while the game is closed.
+
 | Key | Values (default first) |
 |---|---|
 | `display` | `window`, `borderless` |
@@ -71,22 +126,21 @@ bcr1.exe [--log] <basefile.bin> <game content folder>
 | `vsync` | `on`, `off` |
 | `filter` | `default`, `bilinear`, `trilinear`, `aniso2`, `aniso4`, `aniso8`, `aniso16` |
 | `aa` | `off`, `fxaa`, `fxaahigh` |
-| `fps`, `god` | `off`, `on` |
 | `gamma` | `100` (50 to 150, percent) |
-| `update` | `on`, `off`: play like the game's Title Update #1 (below), or like the original release |
-
-## Title Update #1
-
-The port plays like the game's official Title Update #1 (version 1.1.0) without needing the update file. Its changes are reproduced in the port's own code:
-
-- Easy and Medium: unlimited lives; a fall, spikes or other hazards put you back on the last solid ground with your health, briefly invincible; the bionic arm can be let out with the Block button while hanging or swinging; swinging into a wall turns you around instead of knocking you off; some destructible walls are solid; the last part of the final level is skipped. Each difficulty button describes its difficulty.
-- Every difficulty: helicopter boss and ending music fixes, challenge room terminals open reliably, electric plates keep their starting state, vertical electric beams push you back the way you came, and a few text fixes (Polish button prompts, German menu).
-
-Set `update=off` in `bcr1.ini` for the original release's behaviour.
+| `fps`, `god`, `nojump`, `skipsplash`, `swapconfirm` | `off`, `on` (`nojump` turns jumping off; `skipsplash` goes straight to the title screen) |
+| `buttons` | `xbox`, `playstation`, `switch` |
+| `update` | `on`, `off`: play like Title Update #1 (above), or like the original release |
+| `swing` | `classic`, `bcr2` |
+| `language` | `auto`, `english`, `french`, `german`, `spanish`, `italian`, `japanese` |
+| `p_<action>` | The pad button for `fire`, `arm`, `grenade`, `block`, `next`, `prev`, `inventory`: `a b x y lb rb lt rt back` |
+| `k_<key>` | The key or mouse button standing in for a pad button, such as `key_space` or `mouse_left` |
 
 ## Known issues and limits
 
-- Online play (Xbox Live) is not available. Local co-op and local multiplayer use the game's own split screen and have not been tested yet.
+- Online play (Xbox Live) is not available.
+- Local co-op and local multiplayer use the game's own split screen, and have had little testing so far.
+- *Rearmed 2 (beta)* swing controls are still being refined; *Classic* is the default.
+- Around splash effects, the depth-of-field blur can leave a sharp edge. The original game does the same.
 
 ## Building
 
@@ -99,7 +153,7 @@ C:\dev\XenonRecomp\out\XenonRecomp\XenonRecomp.exe config.toml C:\dev\XenonRecom
 python tools\gen_imports.py
 host\build.cmd                 (development, host\build)
 host\build_release.cmd         (release, static C runtime, host\build_release)
-tools\make_release.cmd         (release folder and zip in release\)
+tools\make_release.cmd 1.0     (release folder and zip in release\)
 ```
 
 `private\default.xex` is `game\extracted_out\default.xex`. XenonRecomp needs the additions made for this game: `vandc`/`vnor`, and switch tables indexed on 32 bits. `thirdparty\ffmpeg` holds an FFmpeg LGPL shared build (headers, import libraries, DLLs) for the XMA audio decoder. Development notes, debug switches (`BCR1_*`) and tools are described in the source comments; `host\pilot.cmd` records a play session (`BCR1_INPUTREC`) that `BCR1_INPUTPLAY` replays.
@@ -107,8 +161,6 @@ tools\make_release.cmd         (release folder and zip in release\)
 ## Third-party software
 
 FFmpeg (libavcodec, libavutil, libswresample), LGPL 2.1 or later, used as unmodified shared libraries for decoding the game's XMA audio. Its license is in `FFMPEG-LICENSE.txt`.
-
-SDL 3 (zlib license), for controllers that aren't Xbox-style. Its license is in `SDL3-LICENSE.txt`.
 
 ## AI Disclosure
 
