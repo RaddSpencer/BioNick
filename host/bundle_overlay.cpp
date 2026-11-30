@@ -119,18 +119,32 @@ void add_pc_options(XNode& root) {
     fprintf(stderr, "[overlay] Settings page (pause_options) not found in mainmenu.xmb\n");
 }
 
+// The Database page's unlockable entries (data/menues/db_unlock.xmb): the bioniccommando.com link and the BC Retro Outfit entry are left out, keeping
+// Blueprint and Matrix. (The outfit itself is unchanged; only its Database entry goes.)
+void edit_db_unlock(XNode& root) {
+    auto named = [](const XNode& n, const char* nm) { for (auto& a : n.attrs) if (a.first == "name" && a.second == nm) return true; return false; };
+    const size_t before = root.kids.size();
+    root.kids.erase(std::remove_if(root.kids.begin(), root.kids.end(), [&](const XNode& k) {
+        return k.name == "node" && (named(k, "bc_homepage") || named(k, "retro_skin")); }), root.kids.end());
+    fprintf(stderr, "[overlay] Database unlock entries: %zu -> %zu\n", before, root.kids.size());
+}
+
 // Other changes to the game's menus:
 //  - the main and pause menus lose Leaderboards and Achievements (nothing in this build can show them), and the main menu's "Return to Arcade" (the
 //    Xbox text of mm_quit_game) reads "Quit Game";
 //  - Help & Options loses How to Play (only a 3D pad with the default layout's labels);
 //  - the Controls page of each pad (ctrl_options) swaps the A/B/C preset rows for one row per action, choosing its button (op_ids "bcr_p_<action>";
-//    settings.cpp applies them to the game's controller layouts), and a "Reset Buttons" row.
+//    settings.cpp applies them to the game's controller layouts), and a "Reset Buttons" row;
+//  - the Database page loses "BC Trailer" (with edit_db_unlock below, the page lists nine entries, 01-09, on one page).
 void edit_menus(XNode& root) {
     auto named = [](const XNode& n, const char* nm) { for (auto& a : n.attrs) if (a.first == "name" && a.second == nm) return true; return false; };
     auto attr = [](const XNode& n, const char* k) -> std::string { for (auto& a : n.attrs) if (a.first == k) return a.second; return std::string(); };
     for (auto& n : root.kids) {
         if (n.name != "MenuNode") continue;
-        if (named(n, "main_menu") || named(n, "pause")) {
+        if (named(n, "database")) {
+            n.kids.erase(std::remove_if(n.kids.begin(), n.kids.end(), [&](const XNode& k) {
+                return k.name == "MenuBtn" && attr(k, "loc_id") == "mm_bc_trailer"; }), n.kids.end());
+        } else if (named(n, "main_menu") || named(n, "pause")) {
             n.kids.erase(std::remove_if(n.kids.begin(), n.kids.end(), [&](const XNode& k) {
                 const std::string id = attr(k, "loc_id"); return k.name == "MenuBtn" && (id == "mm_leaderboards" || id == "mm_achievements"); }), n.kids.end());
             for (auto& k : n.kids) for (auto& a : k.attrs) if (a.first == "loc_id" && a.second == "mm_quit_game") a.second = "Quit Game";
@@ -204,14 +218,16 @@ void build(const std::string& path) {
             std::string full; for (auto& s : stack) full += s + "/"; full += nm;
             const size_t entry = p; p += 14 + strlen(nm) + 1;
             if (full.compare(0, 21, "db/texture/h/hud_btn_") == 0) g_files[full] = { off, size };
-            if (full == "data/menues/mainmenu.xmb" && getenv("BCR1_NOPCMENU") == nullptr) {
+            const bool isMenu = full == "data/menues/mainmenu.xmb" && getenv("BCR1_NOPCMENU") == nullptr;
+            const bool isUnlock = full == "data/menues/db_unlock.xmb";
+            if (isMenu || isUnlock) {
                 std::vector<uint8_t> orig(size);
                 _fseeki64(f, (long long)off, SEEK_SET);
                 if (fread(orig.data(), 1, size, f) != size) continue;
                 XNode root;
                 if (!xmb_read(orig, root)) { fprintf(stderr, "[overlay] could not parse %s\n", full.c_str()); continue; }
-                add_pc_options(root);
-                edit_menus(root);
+                if (isMenu) { add_pc_options(root); edit_menus(root); }
+                else edit_db_unlock(root);
                 Replaced r{ 16 + entry + 1, next, xmb_write(root) };
                 uint32_t ns = (uint32_t)r.data.size();
                 memcpy(&dir[entry + 1], &r.newOff, 8); memcpy(&dir[entry + 9], &ns, 4);

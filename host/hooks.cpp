@@ -240,6 +240,38 @@ PPC_FUNC(sub_826C21C8) {                                   // luaD_precall(L, fu
                 if (!r.empty() && r.rfind("swing:0", 0) != 0) fprintf(stderr, "[swing] %s at frame %llu\n", r.c_str(), (unsigned long long)f);
             }
         }
+        // Database page tab (bundle_overlay.cpp leaves out BC Trailer, the website link and the BC Retro Outfit entry, so the page has 9 entries). The
+        // game's MenuNode.init_btns only makes page tabs ("01-10", "11-12") for more than _MAX_BTNS_VISIBLE (10) entries, so 9 would show no tab at all.
+        // This gives the Database page its single tab, "01-09", made the same way as the game's own first tab. Checked every 10 frames: the game can
+        // rebuild its Lua state.
+        {
+            static std::atomic<uint64_t> nextDb{ 10 };
+            uint64_t due = nextDb.load();
+            if (f >= due && nextDb.compare_exchange_strong(due, f + 10)) {
+                static const char* const kDbTabLua =
+                    "local MN = rawget(_G, 'MenuNode') "
+                    "if type(MN) ~= 'table' or rawget(MN, 'bcr_db_tab') or type(rawget(MN, 'init_btns')) ~= 'function' then return nil end "
+                    "local orig = rawget(MN, 'init_btns') rawset(MN, 'bcr_db_tab', orig) "
+                    "rawset(MN, 'init_btns', function(self, ...) "
+                      "local r = { orig(self, ...) } "
+                      "local nd = self._node_data "
+                      "if type(nd) == 'table' and nd.name == 'database' and type(self._top_btns) == 'table' and #self._top_btns == 0 and type(self._btns) == 'table' and #self._btns > 0 then "
+                        "local n = #self._btns "
+                        "local text = '01-' .. (n < 10 and ('0' .. tostring(n)) or tostring(n)) "
+                        "local st = self._static_top_btns "
+                        "local x = (type(st) == 'table' and #st > 0) and 150 or 10 "
+                        "table.insert(self._top_btns, rawget(_G, 'MenuTopButton'):new(self._menu, self._header_text_panel, rawget(_G, 'Vector3')(x, 25, 0), text)) "
+                        "self._active_top_btn = 1 "
+                        "self._top_btns[1]:set_active(true) "
+                      "end "
+                      "return unpack(r) "
+                    "end) "
+                    "return 'Database tab patch installed'";
+                std::string r;
+                lua_run_here(ctx, base, kDbTabLua, nullptr, &r);
+                if (!r.empty()) fprintf(stderr, "[menu] %s at frame %llu\n", r.c_str(), (unsigned long long)f);
+            }
+        }
         // God mode, for testing (never in versus, where every player would become unhittable): the developers' own flag. Damage._god_mode on the player's unit makes it ignore damage, and Player:die with it set moves the
         // player back to the last solid ground (falls, water) instead of dying. Lives are held at 5 or more, so the game never ends. BCR1_GODMODE, or the
         // "god" setting (settings.cpp). Applied about once a second, so a new player or level is covered within a second.
