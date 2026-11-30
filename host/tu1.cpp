@@ -11,7 +11,8 @@
 //   - a fall, or a hit from spikes and other harmful tiles, puts the player back on the last solid ground with their health, invincible for 3 s
 //   - the arm can be let out while hanging or swinging (the Block input), up to 200 units, stopping at the ground
 //   - swinging into a wall turns the swing around instead of knocking the player off, when the claw is close above
-//   - switches stay on after a respawn; part of the final level is skipped (TU1 also makes destructible cave walls solid: off, see to_static)
+//   - switches stay on after a respawn; part of the final level is skipped
+//   - destructible cave walls are solid ("help blocks": each is swapped for the game's own _static twin while the level loads, see to_static)
 // Every difficulty: electric plates stay in their first on/off state, vertical electric beams push back the way the player came, boss and ending
 // music fixes, and the smaller menu fixes listed at their code.
 #include <cstdint>
@@ -103,9 +104,10 @@ do local g = gm() if g and type(rawget(g, "_patch_data")) ~= "table" then init_p
 -- from moving or dangerous things.
 local kNoGround = { "elevator_lift", "walkway_airvent_01", "walkway_airvent_02", "spike_block_b_1m_bottom", "trap_retracting_1m", "trap_retracting_2m", "moving_platform" }
 local kStatic = { wall_cave_destroyable_hidden = "wall_cave_destroyable_hidden_static", wall_cave_destroyable = "wall_cave_destroyable_static" }
--- Off: the _static units are not in the 1.0 game files, and World:spawn_unit with a unit that does not exist crashes the engine (a null read while
--- Area 04 loaded on Easy/Medium). The walls stay destructible until the units can be provided.
-local function to_static() return {} end
+-- Easy and Medium only, as in TU1. The _static units are in the 1.0 game's unit list (data/units/world/special/u_special.xmb: static units with
+-- the same models), so nothing has to be added. They must be spawned before the culling octree is built, as TU1's load_new_world does: spawning
+-- them into a finished world crashed the engine (Area 04 on Easy/Medium), so load_new_world below holds back the game's build_tree until the swap.
+local function to_static() if wimp() then return kStatic end return {} end
 
 -- Destructible cave walls: a solid copy is spawned in place of each one when the level loads, and the original is moved out of play (slot 0).
 local function make_static(self, list)
@@ -136,21 +138,69 @@ patch("LevelManager", function(C)
     self._last_onground_position = Vector3(100 * f(pos.x / 100 + 0.5), 100 * f(pos.y / 100 + 0.5), 100 * f(pos.z / 100 + 0.5) - 50)
   end
   local load_new_world, reload_dynamics, load_sub_level = C.load_new_world, C.reload_dynamics, C.load_sub_level
+  -- TU1's order: statics, then the dynamics, then the solid copies, and only then the culling octree is built. The 1.0 function builds the octree
+  -- between the statics and the dynamics, so for this call its World:culling_octree():build_tree() is held back (World is a stand-in that passes
+  -- everything else through), and when load_units has returned the dynamics the copies are made and the octree built, as TU1 does.
   C.load_new_world = function(self, ...)
     T.static = {} T.static_any = false
-    local r = load_new_world(self, ...)
-    make_static(self, self._world and self._world.dynamics)
-    if T.static_any then World:culling_octree():build_tree() end
+    if not next(to_static()) then return load_new_world(self, ...) end
+    local realWorld = World
+    local held, swapped = false, false
+    local octree = realWorld:culling_octree()
+    local oct = setmetatable({}, { __index = function(_, k)
+      if k == "build_tree" then return function() held = true end end
+      local v = octree[k]
+      if type(v) == "function" then return function(_, ...) return v(octree, ...) end end
+      return v
+    end })
+    local world = setmetatable({}, { __index = function(_, k)
+      if k == "culling_octree" then return function() return oct end end
+      local v = realWorld[k]
+      if type(v) == "function" then return function(_, ...) return v(realWorld, ...) end end
+      return v
+    end })
+    local load_units = self.load_units
+    rawset(self, "load_units", function(s, data, kind, ...)
+      local list = load_units(s, data, kind, ...)
+      if kind == "dynamics" and not swapped then
+        swapped = true
+        rawset(_G, "World", realWorld)
+        make_static(s, list)
+        if held then held = false realWorld:culling_octree():build_tree() end
+      end
+      return list
+    end)
+    rawset(_G, "World", world)
+    local ok, r = pcall(load_new_world, self, ...)
+    rawset(_G, "World", realWorld)
+    rawset(self, "load_units", nil)
+    if held then realWorld:culling_octree():build_tree() end
+    if not ok then error(r, 0) end
+    -- TU1's dynamics loop works on the solid copy in place of the original, so the level's tile array ends up pointing at the copies. The 1.0 loop
+    -- ran after the swap and pointed those tiles at the originals (now out of play): point them back at the copies.
+    if self._tile_array then
+      for _, s in ipairs(T.static or {}) do
+        local ids = alive(s) and s:unit_data().tile_array_ids
+        if ids then for _, id in ipairs(ids) do self._tile_array[id] = s end end
+      end
+    end
     return r
   end
-  C.reload_dynamics = function(self, ...)       -- reloaded originals go straight back out of play; their solid copies stay
-    local r = reload_dynamics(self, ...)
+  -- As TU1's reload_dynamics: when the dynamics are loaded again from the level's data (_world_dynamics set), a reloaded original that has a solid
+  -- copy goes straight out of play (slot 0) and is not put in the tile array. (The other path, creating the dynamics world again, is as in 1.0.)
+  C.reload_dynamics = function(self, ...)
     local map = to_static()
+    if not (next(map) and self._world_dynamics) then return reload_dynamics(self, ...) end
+    local sd = G("script_data")
+    local ta = sd and sd.tile_array
+    local set_unit = type(ta) == "table" and ta.set_unit
+    local own = set_unit and rawget(ta, "set_unit")
+    if set_unit then rawset(ta, "set_unit", function(t, u, ...) if alive(u) and map[u:name()] then return end return set_unit(t, u, ...) end) end
+    local ok, r = pcall(reload_dynamics, self, ...)
+    if set_unit then rawset(ta, "set_unit", own) end
+    if not ok then error(r, 0) end
     for _, u in ipairs((self._world and self._world.dynamics) or {}) do
       if alive(u) and map[u:name()] then u:set_slot(0) end
-    end
-    for _, s in pairs(T.static or {}) do
-      local sd = G("script_data") if alive(s) and sd and sd.tile_array then sd.tile_array:set_unit(s) end
     end
     return r
   end
@@ -181,14 +231,8 @@ patch("LevelManager", function(C)
     return r
   end
 end)
-do  -- a level loaded before the patch was in place
-  local lm = G("managers") and managers.level
-  if lm and lm._world and lm._world.dynamics and not T.static then
-    T.static = {} T.static_any = false
-    make_static(lm, lm._world.dynamics)
-    if T.static_any then World:culling_octree():build_tree() end
-  end
-end
+-- (A level already loaded when this patch arrives keeps its destructible walls: the copies can only be made while the level loads.)
+T.static = T.static or {}
 
 patch("PlayerData", function(C)
   local init = C.init
