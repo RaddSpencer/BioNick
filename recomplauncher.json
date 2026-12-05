@@ -1,0 +1,198 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Bio Nick",
+  "repo": "RaddSpencer/BioNick",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Bionic Commando Rearmed package (Xbox Live Arcade, title ID 584108F1).",
+      "help": "The file you dumped from your Xbox 360, usually named 15E5ACDFE8CD19D92CC652A1943A10300BAC211A58 with no file type.",
+      "formats": [{ "type": "file" }],
+      "check": { "ids": ["584108F1"] },
+      "dumps": [{ "name": "World", "size": 223723520, "crc32": "fea959a9" }]
+    }
+  ],
+  "start": { "program": ["bcr1.exe"] },
+  "prepare": {
+    "program": ["bcr1.exe"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Unpacking the game from your package",
+    "done": ["{data}/game/.complete"],
+    "keeps_copy": true
+  },
+  "saves": ["{data}/saves", "{data}/bcr1.ini"],
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/bcr1.ini" }],
+      "new": { "buttons": "{pad}" }
+    }
+  ],
+  "settings": [
+    {
+      "id": "display", "label": "Display", "group": "Display",
+      "help": "Windowed, or borderless fullscreen. F11 or Alt+Enter also switches while you play.",
+      "choices": [
+        { "label": "Windowed", "set": { "display": "window" } },
+        { "label": "Borderless fullscreen", "set": { "display": "borderless" } }
+      ],
+      "defaults": { "display": "window" }
+    },
+    {
+      "id": "scale", "label": "Render scale", "group": "Display",
+      "help": "What the game draws at, as a multiple of the console's 720p. Auto matches your screen.",
+      "choices": [
+        { "label": "Auto", "set": { "scale": "auto" } },
+        { "label": "1x (720p)", "set": { "scale": "1" } },
+        { "label": "2x (1440p)", "set": { "scale": "2" } },
+        { "label": "3x (2160p)", "set": { "scale": "3" } },
+        { "label": "4x (2880p)", "set": { "scale": "4" } }
+      ],
+      "defaults": { "scale": "auto" }
+    },
+    {
+      "id": "outres", "label": "Window size", "group": "Display",
+      "help": "The size of the picture on your screen; the game's image is resampled to it.",
+      "choices": [
+        { "label": "Auto", "set": { "outres": "auto" } },
+        { "label": "720p", "set": { "outres": "720" } },
+        { "label": "1080p", "set": { "outres": "1080" } },
+        { "label": "1440p", "set": { "outres": "1440" } },
+        { "label": "2160p (4K)", "set": { "outres": "2160" } }
+      ],
+      "defaults": { "outres": "auto" }
+    },
+    {
+      "id": "vsync", "label": "V-Sync", "group": "Display",
+      "help": "On follows your screen's refresh. Off shows frames at fixed times after each game tick: smooth on G-Sync and FreeSync screens, tearing on others.",
+      "choices": [
+        { "label": "On", "set": { "vsync": "on" } },
+        { "label": "Off", "set": { "vsync": "off" } }
+      ],
+      "defaults": { "vsync": "on" }
+    },
+    {
+      "id": "filter", "label": "Texture filtering", "group": "Graphics",
+      "help": "Keeps textures sharp at shallow angles. Costs next to nothing.",
+      "choices": [
+        { "label": "Game's own", "set": { "filter": "default" } },
+        { "label": "Bilinear", "set": { "filter": "bilinear" } },
+        { "label": "Trilinear", "set": { "filter": "trilinear" } },
+        { "label": "Anisotropic 2x", "set": { "filter": "aniso2" } },
+        { "label": "Anisotropic 4x", "set": { "filter": "aniso4" } },
+        { "label": "Anisotropic 8x", "set": { "filter": "aniso8" } },
+        { "label": "Anisotropic 16x", "set": { "filter": "aniso16" } }
+      ],
+      "defaults": { "filter": "default" }
+    },
+    {
+      "id": "aa", "label": "Anti-aliasing", "group": "Graphics",
+      "help": "Smooths jagged edges.",
+      "choices": [
+        { "label": "Off", "set": { "aa": "off" } },
+        { "label": "FXAA", "set": { "aa": "fxaa" } },
+        { "label": "FXAA (High)", "set": { "aa": "fxaahigh" } }
+      ],
+      "defaults": { "aa": "off" }
+    },
+    {
+      "id": "gamma", "label": "Gamma", "group": "Graphics",
+      "help": "Brightness, in percent. 100 is the game's own.",
+      "slider": { "key": "gamma", "min": 50, "max": 150, "step": 5, "format": "%g" },
+      "defaults": { "gamma": "100" }
+    },
+    {
+      "id": "fps", "label": "Show FPS", "group": "Graphics",
+      "help": "The frame rate in the top-right corner.",
+      "choices": [
+        { "label": "Off", "set": { "fps": "off" } },
+        { "label": "On", "set": { "fps": "on" } }
+      ],
+      "defaults": { "fps": "off" }
+    },
+    {
+      "id": "language", "label": "Language", "group": "Game",
+      "help": "The game's text. Auto uses your Windows display language when the game has it, and English otherwise.",
+      "choices": [
+        { "label": "Auto", "set": { "language": "auto" } },
+        { "label": "English", "set": { "language": "english" } },
+        { "label": "French", "set": { "language": "french" } },
+        { "label": "German", "set": { "language": "german" } },
+        { "label": "Spanish", "set": { "language": "spanish" } },
+        { "label": "Italian", "set": { "language": "italian" } },
+        { "label": "Japanese", "set": { "language": "japanese" } }
+      ],
+      "defaults": { "language": "auto" }
+    },
+    {
+      "id": "update", "label": "Title Update #1", "group": "Game",
+      "help": "On plays like the game's official Title Update #1 (version 1.1.0); Off like the original release.",
+      "choices": [
+        { "label": "On", "set": { "update": "on" } },
+        { "label": "Off", "set": { "update": "off" } }
+      ],
+      "defaults": { "update": "on" }
+    },
+    {
+      "id": "swing", "label": "Swing controls", "group": "Game",
+      "help": "Rearmed 2 (beta) uses Rearmed 2's controls while hanging and swinging: up reels in, down lets the arm out, the arm button lets go.",
+      "choices": [
+        { "label": "Classic", "set": { "swing": "classic" } },
+        { "label": "Rearmed 2 (beta)", "set": { "swing": "bcr2" } }
+      ],
+      "defaults": { "swing": "classic" }
+    },
+    {
+      "id": "skipsplash", "label": "Skip splash screens", "group": "Game",
+      "help": "Goes straight to the title screen when the game starts.",
+      "choices": [
+        { "label": "Off", "set": { "skipsplash": "off" } },
+        { "label": "On", "set": { "skipsplash": "on" } }
+      ],
+      "defaults": { "skipsplash": "off" }
+    },
+    {
+      "id": "god", "label": "God mode", "group": "Game",
+      "help": "The player ignores damage, comes back on solid ground after a fall, and never runs out of lives (not in versus matches).",
+      "choices": [
+        { "label": "Off", "set": { "god": "off" } },
+        { "label": "On", "set": { "god": "on" } }
+      ],
+      "defaults": { "god": "off" }
+    },
+    {
+      "id": "buttons", "label": "Button labels", "group": "Controls",
+      "help": "The button pictures the game shows.",
+      "choices": [
+        { "label": "Xbox", "set": { "buttons": "xbox" } },
+        { "label": "PlayStation", "set": { "buttons": "playstation" } },
+        { "label": "Switch", "set": { "buttons": "switch" } }
+      ],
+      "defaults": { "buttons": "xbox" }
+    },
+    {
+      "id": "swapconfirm", "label": "Swap confirm and cancel", "group": "Controls",
+      "help": "In menus, the right face button confirms and the bottom one goes back.",
+      "choices": [
+        { "label": "Off", "set": { "swapconfirm": "off" } },
+        { "label": "On", "set": { "swapconfirm": "on" } }
+      ],
+      "defaults": { "swapconfirm": "off" }
+    }
+  ],
+  "folders": {
+    "game": [{ "path": "{data}/game" }],
+    "logs": [{ "path": "{data}/_debug_logs" }],
+    "screenshots": [{ "path": "{data}/screenshots" }],
+    "cache": [{ "path": "{data}/cache" }]
+  },
+  "actions": [
+    { "id": "screenshots", "label": "Open Screenshots Folder", "help": "Pictures saved with F12.", "open": "screenshots" },
+    { "id": "shaders", "label": "Clear Shader Cache", "help": "Shaders the game has compiled. It compiles them again on the next start; clearing only helps if graphics look wrong after an update.", "clear": "cache/shadercache" }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d11": "11_0" } }
+  }
+}
