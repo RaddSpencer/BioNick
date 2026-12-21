@@ -59,7 +59,8 @@ bcr1_text_*.txt
 # the unpacked game, logs and captures, FFmpeg binaries
 /game/
 /logs/
-/thirdparty/
+/thirdparty/*
+!/thirdparty/recompachievements/
 host/saves/
 host/build_release/
 host/build_tu1/
