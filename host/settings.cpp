@@ -12,7 +12,9 @@
 #include "paths.h"
 #include "upgradecycle.h"
 #include "kbm.h"
+#include "achievements.h"
 #include <windows.h>
+#include <tlhelp32.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,7 +56,6 @@ const Def kDefs[] = {
     { "skipsplash", "off",  { "off", "on", nullptr },                          nullptr },             // on: no legal or intro screens, straight to the title screen (read at start)
     { "swapconfirm", "off", { "off", "on", nullptr },                          nullptr },
     { "update",  "on",      { "on", "off", nullptr },                          nullptr },             // on: Title Update #1 behaviour (tu1.cpp), read at start
-    { "swing",   "classic", { "classic", "bcr2", nullptr },                    nullptr },             // bcr2: hanging and swinging controls as in Rearmed 2 (swing.cpp), applied at once
     { "language", "auto",   { "auto", "english", "french", "german", "spanish", "italian", "japanese", nullptr }, nullptr },   // the game's text language (read at start); auto follows Windows
     // Which physical input triggers each action. The defaults are the game's own layout.
     { "b_jump",      "a",     { BCR_SOURCES, nullptr }, nullptr },
@@ -131,7 +132,6 @@ void save_ini() {
         fprintf(f, "# nojump: on turns jumping off (the Retro rule: the Death From Above move still works).  god: on makes the player invulnerable with unlimited lives.  skipsplash: on goes straight to the title screen at start.\n");
         fprintf(f, "# update: on plays like the game's Title Update #1 (reworked Easy and Medium, and its fixes), off like the original release.\n");
         fprintf(f, "# swapconfirm: on makes the right face button (Xbox B) confirm and the bottom one (Xbox A) cancel in the menus.\n");
-        fprintf(f, "# swing: classic, or bcr2 for Rearmed 2's controls while hanging and swinging (up reels in, down lets the arm out, the arm button lets go).\n");
         fprintf(f, "# language: auto (your Windows display language if the game has it, else English), english, french, german, spanish, italian or japanese. Read at start.\n");
         fprintf(f, "# p_*: the pad button for each action (fire, arm, grenade, block, next, prev, inventory): a b x y lb rb lt rt back.\n");
         fprintf(f, "# b_*: the pad input that triggers each action: a b x y lb rb lt rt l3 r3.  k_*: its key or mouse button (key_a, key_space, key_lshift, mouse_left, mouse_wheel_up, ...).\n");
@@ -1027,7 +1027,8 @@ void settings_apply_to_env() {
     std::lock_guard<std::mutex> lk(lock_());
     load_ini();
     for (const Def& d : kDefs) {
-        const std::string& v = values_()[d.key];
+        std::string v = values_()[d.key];
+        if (!strcmp(d.key, "display")) if (const char* m = getenv("RECOMPLAUNCHER_MODE")) if (!strcmp(m, "bigpicture")) v = "borderless";   // RecompLauncher's big-picture mode, for a TV: always full screen
         if (!d.env || getenv(d.env)) continue;                         // no switch for this one, or an explicit switch beats the file
         if (!strcmp(d.key, "vsync")) { if (v == "off") { _putenv_s(d.env, "1"); g_ownEnv.push_back(d.env); } }
         else if (!strcmp(d.key, "scale") || !strcmp(d.key, "outres")) { if (v != "auto") { _putenv_s(d.env, v.c_str()); g_ownEnv.push_back(d.env); } }
@@ -1245,6 +1246,31 @@ static void music_log_append(const std::string& v) {
     fclose(f);
 }
 
+// RecompLauncher counts the game as closed when the process it started ends (play time, achievements, the save backup). So under it this
+// process stays until the new one ends, hidden, stopped and paged out, and then passes its exit code on.
+[[noreturn]] static void hold_for(HANDLE next) {
+    ach_shutdown();                                                         // the new process has the launcher's channel now
+    EnumWindows([](HWND w, LPARAM) -> BOOL {
+        DWORD pid = 0; GetWindowThreadProcessId(w, &pid);
+        if (pid == GetCurrentProcessId() && IsWindowVisible(w)) ShowWindowAsync(w, SW_HIDE);
+        return TRUE;
+    }, 0);
+    Sleep(300);                                                             // the window's thread hides it
+    const DWORD pid = GetCurrentProcessId(), self = GetCurrentThreadId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 te{}; te.dwSize = sizeof te;
+    if (snap != INVALID_HANDLE_VALUE)
+        for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+            if (te.th32OwnerProcessID == pid && te.th32ThreadID != self)
+                if (HANDLE t = OpenThread(THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID)) { SuspendThread(t); CloseHandle(t); }
+    // From here nothing that may take a lock (heap, stdio): a stopped thread can hold it.
+    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+    WaitForSingleObject(next, INFINITE);
+    DWORD code = 0; GetExitCodeProcess(next, &code);
+    TerminateProcess(GetCurrentProcess(), code);
+    for (;;) Sleep(INFINITE);
+}
+
 // The menu asked for a restart (after the player confirmed): start the same command line again and end this process. BCR1_NORESTART only logs, for tests.
 static void restart_host() {
     fprintf(stderr, "[settings] restart requested\n"); fflush(stderr);
@@ -1253,7 +1279,7 @@ static void restart_host() {
     std::wstring cmd = GetCommandLineW();
     wchar_t wd[MAX_PATH]; GetCurrentDirectoryW(MAX_PATH, wd);
     STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
-    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, wd, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); fprintf(stderr, "[settings] started a new copy, exiting\n"); fflush(stderr); TerminateProcess(GetCurrentProcess(), 0); }
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, wd, &si, &pi)) { if (getenv("RECOMPLAUNCHER")) hold_for(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); fprintf(stderr, "[settings] started a new copy, exiting\n"); fflush(stderr); TerminateProcess(GetCurrentProcess(), 0); }
     fprintf(stderr, "[settings] could not start a new copy (error %lu); staying open\n", GetLastError());
 }
 
@@ -1296,7 +1322,7 @@ void settings_apply_from_lua(const std::string& changes) {
         else if (k == "buttons") { gpu_set_button_set(button_set_from_name(v)); fprintf(stderr, "[settings] buttons = %s (applied now)\n", v.c_str()); }
         else if (k == "b_cycleact") { upgrades_set_source(0, v.c_str()); fprintf(stderr, "[settings] cycle active upgrade = %s (applied now)\n", v.c_str()); }
         else if (k == "b_cyclepas") { upgrades_set_source(1, v.c_str()); fprintf(stderr, "[settings] cycle passive upgrade = %s (applied now)\n", v.c_str()); }
-        else if ((k[0] == 'b' && k[1] == '_') || (k[0] == 'k' && k[1] == '_') || k == "nojump" || k == "god" || k == "swing" || k == "swapconfirm" || k == "gamma" || k == "fps" || (k[0] == 'p' && k[1] == '_')) fprintf(stderr, "[settings] %s = %s (applied now)\n", k.c_str(), v.c_str());
+        else if ((k[0] == 'b' && k[1] == '_') || (k[0] == 'k' && k[1] == '_') || k == "nojump" || k == "god" || k == "swapconfirm" || k == "gamma" || k == "fps" || (k[0] == 'p' && k[1] == '_')) fprintf(stderr, "[settings] %s = %s (applied now)\n", k.c_str(), v.c_str());
         else fprintf(stderr, "[settings] %s = %s (takes effect after a restart)\n", k.c_str(), v.c_str());
     }
     if (save) save_ini();
@@ -1306,7 +1332,7 @@ void settings_apply_from_lua(const std::string& changes) {
 // The game keeps option values as strings in managers.game._menu_settings. This seeds them from bcr1.ini once the game manager exists, then polls
 // them every 4 frames and hands back what changed as "key=value;key=value" for settings_apply_from_lua. Runs on the game's Lua thread (hooks.cpp).
 // BCR1_NOPCMENU turns it off (and leaves mainmenu.xmb as it is).
-static const char* const kBcr1Keys[] = { "display", "scale", "outres", "vsync", "filter", "aa", "gamma", "fps", "god", "swing", "language",
+static const char* const kBcr1Keys[] = { "display", "scale", "outres", "vsync", "filter", "aa", "gamma", "fps", "god", "language",
                                          "p_fire", "p_arm", "p_grenade", "p_block", "p_next", "p_prev", "p_inventory", "buttons", "swapconfirm" };
 // bcr1.ini is the authority: the game also keeps these values in its profile save, and a profile load would put old ones back. So a value that
 // differs from the last one is taken as a change only while one of the pages holding these options is open (H.editing); otherwise it is put back.
@@ -1504,12 +1530,11 @@ bool settings_tu1() {
     return kOn;
 }
 
-// Swing Controls (swing.cpp): the "swing" setting, read every time, so a change in the menu applies at once. BCR1_SWING=classic|bcr2 overrides it for tests.
+// Rearmed 2's hanging and swinging controls (swing.cpp) are unfinished, so they have had no setting since 1.1: a "swing" line in an older bcr1.ini is
+// ignored. BCR1_SWING=bcr2 turns them on for development.
 bool settings_swing_bcr2() {
     static const char* kEnv = getenv("BCR1_SWING");
-    if (kEnv) return !strcmp(kEnv, "bcr2");
-    std::lock_guard<std::mutex> lk(lock_());
-    return values_()["swing"] == "bcr2";
+    return kEnv && !strcmp(kEnv, "bcr2");
 }
 
 // God mode (hooks.cpp applies it): the "god" setting, or BCR1_GODMODE for tests.

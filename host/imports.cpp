@@ -1,4 +1,5 @@
 #include "paths.h"
+#include "achievements.h"
 #include "bundle_overlay.h"
 #include "upgradecycle.h"
 #include "settings.h"
@@ -1294,7 +1295,7 @@ static void set_iosb(uint8_t* base, uint32_t iosb, uint32_t status, uint32_t inf
 // ---- mounted save content: "root:\..." paths are writable and live under host\saves ----
 static std::unordered_map<std::string, std::string> g_contentRoots;   // lower-case root name -> host folder
 const uint32_t kContentDataSize = 0x134;                              // sizeof(XCONTENT_DATA)
-struct ContentEnum { std::vector<std::vector<uint8_t>> items; size_t next = 0; };
+struct ContentEnum { std::vector<std::vector<uint8_t>> items; size_t next = 0; uint32_t itemSize = kContentDataSize; };
 static std::unordered_map<uint32_t, ContentEnum> g_contentEnums;      // enumerator handle -> saves found at creation
 static std::string lower_str(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -2382,9 +2383,9 @@ static void XamEnumerate_(PPCContext& ctx, uint8_t* base) {
         auto it = g_contentEnums.find(gh);
         if (it != g_contentEnums.end()) {
             ContentEnum& e = it->second;
-            uint32_t fit = size / kContentDataSize;
+            uint32_t fit = size / e.itemSize;
             while (n < fit && e.next < e.items.size()) {
-                memcpy(base + buf + n * kContentDataSize, e.items[e.next].data(), kContentDataSize);
+                memcpy(base + buf + n * e.itemSize, e.items[e.next].data(), e.itemSize);
                 e.next++; n++;
             }
         }
@@ -2452,6 +2453,7 @@ static void XamContentCreateEx_(PPCContext& ctx, uint8_t* base) {
     }
     fprintf(stderr, "[save] XamContentCreateEx root=\"%s\" folder=\"%s\" flags=%08X -> status=%u disp=%u ov=%08X lr=%08X\n",
             root.c_str(), dir.c_str(), flags, status, disp, ov, (uint32_t)ctx.lr);
+    if (status == 0 && mode == 3) ach_save_loaded();     // opened to be read (saves are written with mode 2)
     if (dispOut) wr32(base, dispOut, disp);
     if (licOut) wr32(base, licOut, 0xFFFFFFFF);
     ctx.r3.u64 = finish_xam(ctx, base, ov, status);
@@ -2509,6 +2511,10 @@ static void XamUserGetName_(PPCContext& ctx, uint8_t* base) {
 // App 0xFB is the game-services (presence, context, stats) app: nothing to do offline, so report success.
 static void XMsgStartIORequest_(PPCContext& ctx, uint8_t* base) {
     uint32_t app = ctx.r3.u32, msg = ctx.r4.u32, ov = ctx.r5.u32, buf = ctx.r6.u32, size = ctx.r7.u32;
+    if (app == 0xFB && msg == 0x000B0008 && buf) {      // XGIUserWriteAchievements: {count, array}, each {user, achievement id}
+        const uint32_t count = std::min<uint32_t>(rd32(base, buf), 64u), a = rd32(base, buf + 4);
+        for (uint32_t i = 0; i < count && a; i++) ach_written(rd32(base, a + 8 * i + 4));
+    }
     uint32_t status = (app == 0xFB) ? 0 : 0x490;        // ERROR_NOT_FOUND for any other service
     static std::atomic<int> n{0};
     if (n++ < 200)
@@ -2779,17 +2785,45 @@ static void NtCancelTimer_(PPCContext& ctx, uint8_t* base) {
     if (ctx.r4.u32) wr32(base, ctx.r4.u32, 0);
     ctx.r3.u64 = STATUS_SUCCESS_;
 }
-// XamUserCreateAchievementEnumerator(title, user, xuid, flags, offset, count, size*, handle*): an enumerator that is empty, so XamEnumerate answers ERROR_NO_MORE_FILES at once.
-// Achievements are not kept by this port.
-static void empty_enum(uint8_t* base, uint32_t sizeOut, uint32_t size, uint32_t handleOut, const char* what) {
-    uint32_t gh = g_nextHandle.fetch_add(4);
-    { std::lock_guard<std::mutex> g(g_fileLock); g_contentEnums[gh] = ContentEnum{}; }
-    if (sizeOut) wr32(base, sizeOut, size);
-    if (handleOut) wr32(base, handleOut, gh);
-    fprintf(stderr, "[xam] %s -> empty enumerator %08X\n", what, gh);
-}
+// XamUserCreateAchievementEnumerator(title, user, xuid, flags, offset, count, size*, handle*)
+// Each item is an XACHIEVEMENT_DETAILS: id, title*, description*, how to unlock*, image, gamerscore, FILETIME, flags. The game locks its
+// own record of the twelve each time a profile loads, and unlocks again those this list has as achieved (UnlockManager:check_achievements).
 static void XamUserCreateAchievementEnumerator_(PPCContext& ctx, uint8_t* base) {
-    empty_enum(base, ctx.r9.u32, std::max<uint32_t>(1, ctx.r8.u32) * 0x1C, ctx.r10.u32, "XamUserCreateAchievementEnumerator");
+    const uint32_t first = ctx.r7.u32, count = ctx.r8.u32, sizeOut = ctx.r9.u32, handleOut = ctx.r10.u32;
+    static std::mutex lock; static uint32_t text = 0;                       // every string, in guest memory, made once
+    static std::map<uint32_t, uint32_t> at;                                 // id -> its three strings, 0x400 bytes each
+    const auto& list = ach_list();
+    ContentEnum e; e.itemSize = 0x24;
+    std::lock_guard<std::mutex> g(lock);
+    if (!text && !list.empty()) {
+        PPCContext c{}; c.r4.u64 = (uint32_t)list.size() * 0xC00u; c.r8.u64 = 0x1000;
+        MmAllocatePhysicalMemoryEx_(c, base);
+        text = c.r3.u32;
+        for (size_t i = 0; i < list.size() && text; i++) {
+            const std::string* s[3] = { &list[i].title, &list[i].unlocked, &list[i].locked };
+            at[list[i].id] = text + (uint32_t)i * 0xC00u;
+            for (int k = 0; k < 3; k++) {
+                wchar_t w[512]; int n = MultiByteToWideChar(CP_UTF8, 0, s[k]->c_str(), -1, w, 512); if (n <= 0) { w[0] = 0; n = 1; }
+                for (int j = 0; j < n; j++) *(uint16_t*)(base + at[list[i].id] + k * 0x400u + j * 2) = _byteswap_ushort((uint16_t)w[j]);
+            }
+        }
+    }
+    size_t have = 0;
+    for (size_t i = first; i < list.size() && e.items.size() < count && text; i++) {
+        const AchievementEntry& a = list[i];
+        const uint64_t t = ach_unlocked_at(a.id); const uint32_t s = at[a.id];
+        have += t != 0;
+        const uint32_t v[9] = { a.id, s, s + 0x400u, s + 0x800u, a.image, a.gamerscore, t > 1 ? (uint32_t)(t >> 32) : 0, t > 1 ? (uint32_t)t : 0,
+                                a.flags | (t ? 0x00030000u : 0u) };          // achieved, and achieved while online
+        std::vector<uint8_t> item(0x24);
+        for (int k = 0; k < 9; k++) { const uint32_t b = _byteswap_ulong(v[k]); memcpy(&item[k * 4], &b, 4); }
+        e.items.push_back(std::move(item));
+    }
+    fprintf(stderr, "[ach] the game reads its list: %zu achievements from %u (asked for %u), %zu unlocked\n", e.items.size(), first, count, have);
+    const uint32_t gh = g_nextHandle.fetch_add(4);
+    { std::lock_guard<std::mutex> g2(g_fileLock); g_contentEnums[gh] = std::move(e); }
+    if (sizeOut) wr32(base, sizeOut, 0x24 * std::max<uint32_t>(1, count));
+    if (handleOut) wr32(base, handleOut, gh);
     ctx.r3.u64 = 0;
 }
 uint32_t phys_alloc_public(uint32_t size, uint32_t align) { PPCContext c{}; c.r4.u64 = size; c.r8.u64 = align; MmAllocatePhysicalMemoryEx_(c, g_wdBase); return c.r3.u32; }

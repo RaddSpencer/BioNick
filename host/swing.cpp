@@ -1,4 +1,4 @@
-// Swing Controls setting (settings.cpp "swing"): Classic, or as in Bionic Commando Rearmed 2.
+// Swing controls as in Bionic Commando Rearmed 2. Unfinished, and without a setting since 1.1: only BCR1_SWING=bcr2 turns them on (settings.cpp).
 //
 // Classic is the game as it is. Rearmed 2 follows Rearmed 2's PlayerSwinging, PlayerHanging and PlayerOnGround:
 //   - up reels all the way in (as the arm button does in Classic), also when it is already held as the claw catches; down lets the arm all the

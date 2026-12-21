@@ -3,6 +3,7 @@
 //   826C21C8 luaD_precall      826CA418 lua_pcall        826B9B10 luaD_rawrunprotected   826C6AE8 luaD_throw
 //   826DD960 luaD_protectedparser(L, ZIO*, chunkname)    826B89F8 getS (luaL_loadbuffer's reader)
 //   829C9550 setjmp            829C8E90 longjmp          829C1450 memset (made whole in config.toml, not here)
+#include "achievements.h"
 #include "ppc_config.h"
 #include "ppc_context.h"
 #include <windows.h>
@@ -223,21 +224,32 @@ PPC_FUNC(sub_826C21C8) {                                   // luaD_precall(L, fu
                 if (!r.empty() && r != "tu1:0") fprintf(stderr, "[tu1] %s at frame %llu\n", r.c_str(), (unsigned long long)f);
             }
         }
-        // Swing Controls (swing.cpp): patches the hanging and swinging states once they exist, and hands them the "swing" setting.
-        // Every frame until both are patched, then every 10 frames, since the game can rebuild its Lua state and the setting can change.
-        {
+        // Rearmed 2's swing controls (swing.cpp), unfinished and without a setting: only with BCR1_SWING=bcr2 (development). It patches the hanging and
+        // swinging states every frame until both are patched, then every 10 frames, since the game can rebuild its Lua state.
+        if (settings_swing_bcr2()) {
             static std::atomic<uint64_t> nextSwing{ 10 };
             static std::atomic<bool> swingDone{ false };
             uint64_t due = nextSwing.load();
             if (f >= due && nextSwing.compare_exchange_strong(due, f + (swingDone ? 10 : 1))) {
-                const char* kCall = settings_swing_bcr2()
-                    ? "rawset(_G, 'bcr_swing_mode', 'bcr2') local f = rawget(_G, 'bcr_swing_install') if not f then return 'need' end return f()"
-                    : "rawset(_G, 'bcr_swing_mode', 'classic') local f = rawget(_G, 'bcr_swing_install') if not f then return 'need' end return f()";
+                const char* kCall = "rawset(_G, 'bcr_swing_mode', 'bcr2') local f = rawget(_G, 'bcr_swing_install') if not f then return 'need' end return f()";
                 std::string r;
                 lua_run_here(ctx, base, kCall, nullptr, &r);
                 if (r == "need") { r.clear(); lua_run_here(ctx, base, swing_lua_source(), "swing", &r); }
                 swingDone = r.size() > 5 && r.compare(r.size() - 5, 5, ":done") == 0;
                 if (!r.empty() && r.rfind("swing:0", 0) != 0) fprintf(stderr, "[swing] %s at frame %llu\n", r.c_str(), (unsigned long long)f);
+            }
+        }
+        // The level being played, for achievements.cpp: _current_level is "area_01", or nil in the menus.
+        {
+            static std::atomic<uint64_t> nextLevel{ 60 };
+            uint64_t due = nextLevel.load();
+            if (f >= due && nextLevel.compare_exchange_strong(due, f + 30)) {
+                std::string r;
+                lua_run_here(ctx, base, "local l = managers and managers.level if type(l) ~= 'table' then return '?' end return 'at:' .. tostring(rawget(l, '_current_level') or '')", nullptr, &r);
+                if (r.rfind("at:", 0) == 0) {
+                    const std::string n = r.substr(3);
+                    ach_level(n.empty() ? "" : n.rfind("area_", 0) == 0 && atoi(n.c_str() + 5) > 0 ? "Area " + std::to_string(atoi(n.c_str() + 5)) : n);
+                }
             }
         }
         // Database page tab (bundle_overlay.cpp leaves out BC Trailer, the website link and the BC Retro Outfit entry, so the page has 9 entries). The
