@@ -27,6 +27,10 @@ What's in each release is listed in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 Run `bcr1.exe`. If the game has not been unpacked yet, you will be asked to browse for the file above. It is checked against the SHA-256, unpacked into a `game` folder beside the exe, and you are then offered to start the game. The first start compiles the game's shaders, which takes a short while. Later runs go straight to the game, and the original file is no longer needed.
 
+### Windows or antivirus warnings
+
+`bcr1.exe` isn't digitally signed, so Windows may say "Windows protected your PC" the first time: choose *More info*, then *Run anyway*. Some antivirus programs hold or flag new unsigned programs too. Download Bio Nick only from [its releases page](https://github.com/RaddSpencer/BioNick/releases) or through RecompLauncher. `SHA256SUMS.txt` in the zip lists the checksum of every file, and the release notes give the zip's own. If your antivirus still flags it, please report it to them as a false positive.
+
 ### Files created next to `bcr1.exe`
 
 | Path | Contents |
@@ -36,6 +40,7 @@ Run `bcr1.exe`. If the game has not been unpacked yet, you will be asked to brow
 | `bcr1.ini` | Settings, written by the in-game menus |
 | `shadercache\` | Compiled shaders |
 | `screenshots\` | F12 screenshots (PNG) |
+| `achievements\` | The achievements you've earned |
 | `_debug_logs\`, `_debug_capture\` | Only with `--log` |
 
 Keep `assets\`, `shader_manifest.txt` and the three FFmpeg DLLs (`avcodec-62.dll`, `avutil-60.dll`, `swresample-6.dll`) beside the exe.
@@ -43,6 +48,14 @@ Keep `assets\`, `shader_manifest.txt` and the three FFmpeg DLLs (`avcodec-62.dll
 ### Playing through RecompLauncher
 
 [RecompLauncher](https://recomplauncher.com) can install Bio Nick and set it up for you: pick your copy of the game file, and it is checked and unpacked for you (with the `--prepare` step below), and your settings show on the game's page. When the launcher starts the game, everything it writes goes in the launcher's `recompdata` folder inside the game's folder instead of beside the exe: `game\`, `saves\`, `bcr1.ini`, `screenshots\`, the logs, and the compiled shaders (in `cache\shadercache\`). Saves from a copy you already play outside the launcher aren't moved there: to keep playing them in the launcher, copy your `saves` folder (and `bcr1.ini`) into `recompdata` once.
+
+From the launcher's big-picture mode the game always starts full screen. If the game crashes, a report is saved in `_debug_logs\`, which the launcher can open.
+
+### Achievements
+
+Started from RecompLauncher, Bio Nick has the Xbox 360 game's own 12 achievements: the launcher shows each one as you earn it. They count as Casual instead of Ranked once God Mode has been on, until you restart the game, and when they come from what a loaded save already holds.
+
+What you've earned is also kept in `achievements\584108F1.toml`. Without the launcher the game keeps that file too, but shows nothing when you earn one. Earlier versions didn't record achievements, so ones you earned in them have to be earned again.
 
 ## Controllers
 
@@ -77,14 +90,13 @@ Keyboard stand-ins for pad buttons: `Right Shift` A, `Space` B, `Numpad 0` X, `E
 | Gamma | 50% to 150% |
 | Show FPS | The frame rate in the top-right corner |
 | God Mode | The player ignores damage, comes back on solid ground after a fall, and never runs out of lives (not in versus matches) |
-| Swing Controls | Classic, or *Rearmed 2 (beta)* for Rearmed 2's controls while hanging and swinging: up reels in, down lets the arm out, the arm button lets go |
 | Language (restart) | Auto (Windows), English, French, German, Spanish, Italian or Japanese. *Auto* uses your Windows display language if the game has it, and English otherwise |
 
 Options marked *restart* take effect after a restart. When you leave the page after changing one, the game offers to restart, and a *Restart to Apply* row appears on the page.
 
 **Help & Options > Controls** (for each controller): the button for each action (Fire, Bionic Arm, Grenade, Block, Next and Previous Weapon, Inventory), Button Labels (Xbox, PlayStation or Switch button pictures), Swap Confirm & Cancel, and Reset Buttons.
 
-Leaderboards, Achievements and other Xbox Live features aren't available in this port, and their menu entries are hidden. The Database leaves out the trailer, the website link and the BC Retro Outfit entry.
+Leaderboards and other Xbox Live features aren't available in this port. Achievements show in RecompLauncher (see *Achievements*), so the menu entries for both are hidden. The Database leaves out the trailer, the website link and the BC Retro Outfit entry.
 
 ## Title Update #1
 
@@ -125,6 +137,8 @@ bcr1.exe [--log] <basefile.bin> <game content folder>
 | `<basefile.bin> <content folder>` | Advanced: start with files in other locations. |
 | `RECOMPLAUNCHER_DATA` | Environment variable set by RecompLauncher: where the game writes everything (see *Playing through RecompLauncher*). Without it, nothing changes. |
 
+Started by RecompLauncher, the game exits with code 3 after a crash and 4 when its files aren't set up, with no message boxes.
+
 ### `bcr1.ini`
 
 Normally edited through the in-game menus; you can also edit it by hand while the game is closed.
@@ -141,7 +155,6 @@ Normally edited through the in-game menus; you can also edit it by hand while th
 | `fps`, `god`, `nojump`, `skipsplash`, `swapconfirm` | `off`, `on` (`nojump` turns jumping off; `skipsplash` goes straight to the title screen) |
 | `buttons` | `xbox`, `playstation`, `switch` |
 | `update` | `on`, `off`: play like Title Update #1 (above), or like the original release |
-| `swing` | `classic`, `bcr2` |
 | `language` | `auto`, `english`, `french`, `german`, `spanish`, `italian`, `japanese` |
 | `p_<action>` | The pad button for `fire`, `arm`, `grenade`, `block`, `next`, `prev`, `inventory`: `a b x y lb rb lt rt back` |
 | `k_<key>` | The key or mouse button standing in for a pad button, such as `key_space` or `mouse_left` |
@@ -150,7 +163,6 @@ Normally edited through the in-game menus; you can also edit it by hand while th
 
 - Online play (Xbox Live) is not available.
 - Local co-op and local multiplayer use the game's own split screen, and have had little testing so far.
-- *Rearmed 2 (beta)* swing controls are still being refined; *Classic* is the default.
 - Around splash effects, the depth-of-field blur can leave a sharp edge. The original game does the same.
 
 ## Building
@@ -164,7 +176,7 @@ C:\dev\XenonRecomp\out\XenonRecomp\XenonRecomp.exe config.toml C:\dev\XenonRecom
 python tools\gen_imports.py
 host\build.cmd                 (development, host\build)
 host\build_release.cmd         (release, static C runtime, host\build_release)
-tools\make_release.cmd 1.0     (release folder and zip in release\)
+tools\make_release.cmd         (release folder and zip in release\; the version is in host\version.h)
 ```
 
 `private\default.xex` is `game\extracted_out\default.xex`. XenonRecomp needs the additions made for this game: `vandc`/`vnor`, and switch tables indexed on 32 bits. `thirdparty\ffmpeg` holds an FFmpeg LGPL shared build (headers, import libraries, DLLs) for the XMA audio decoder. Development notes, debug switches (`BCR1_*`) and tools are described in the source comments; `host\pilot.cmd` records a play session (`BCR1_INPUTREC`) that `BCR1_INPUTPLAY` replays.
@@ -172,6 +184,8 @@ tools\make_release.cmd 1.0     (release folder and zip in release\)
 ## Third-party software
 
 FFmpeg (libavcodec, libavutil, libswresample), LGPL 2.1 or later, used as unmodified shared libraries for decoding the game's XMA audio. Its license is in `FFMPEG-LICENSE.txt`.
+
+[Recomp Achievements](https://github.com/elripalda/RecompAchievements) (Recomp Achievements License 1.0) by Ripalda: the connection to RecompLauncher for achievements, with [rcheevos](https://github.com/RetroAchievements/rcheevos) and [cJSON](https://github.com/DaveGamble/cJSON) (both MIT). The licenses are in `licenses\`.
 
 ## AI Disclosure
 
