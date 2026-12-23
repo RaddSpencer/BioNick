@@ -1,0 +1,30 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Bionic Commando Rearmed",
+  "wikidata": "Q2904196",
+  "system": "Xbox 360",
+  "type": "recomp",
+  "project": "Bio Nick",
+  "status": "released",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "XenonRecomp",
+  "approach": "Static recompilation with a Direct3D 11 renderer",
+  "original": {
+    "region": "World",
+    "serial": "584108F1",
+    "sha1": "cee12468a01604ed6b7a38dc8940270e26d0a91c"
+  },
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "maintainers": [
+    {
+      "name": "RaddSpencer",
+      "link": "https://github.com/RaddSpencer"
+    }
+  ]
+}
